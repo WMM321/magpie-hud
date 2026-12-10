@@ -79,6 +79,51 @@ test('Magpie web 的沙盒页拿到 CORS 放行', async (t) => {
   assert.equal(evil.headers.get('access-control-allow-origin'), null);
 });
 
+test('Wails 窗口的 origin（wails.localhost）GET 与 POST 放行并回声 ACAO', async (t) => {
+  const { base } = await startService(t);
+  const origin = 'http://wails.localhost';
+  const status = await fetch(base + '/api/status', { headers: { Origin: origin } });
+  assert.equal(status.status, 200);
+  assert.equal(status.headers.get('access-control-allow-origin'), origin);
+  assert.equal(status.headers.get('vary'), 'Origin');
+
+  const action = await fetch(base + '/api/action', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: origin },
+    body: JSON.stringify({ action: 'restart' }),
+  });
+  assert.equal(action.status, 200);
+  assert.equal(action.headers.get('access-control-allow-origin'), origin);
+  assert.equal((await action.json()).restarted, true);
+
+  const config = await fetch(base + '/api/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://wails.localhost' },
+    body: JSON.stringify({ patch: { opacity: 0.85 } }),
+  });
+  assert.equal(config.status, 200);
+  assert.equal(config.headers.get('access-control-allow-origin'), 'https://wails.localhost');
+
+  const preflight = await fetch(base + '/api/action', {
+    method: 'OPTIONS',
+    headers: { Origin: origin, 'Access-Control-Request-Method': 'POST' },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), origin);
+});
+
+test('Origin: null 的 POST 放行并回声 ACAO', async (t) => {
+  const { base } = await startService(t);
+  const res = await fetch(base + '/api/action', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'null' },
+    body: JSON.stringify({ action: 'toggle' }),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('access-control-allow-origin'), 'null');
+  assert.equal(res.headers.get('vary'), 'Origin');
+});
+
 test('/api/status 返回 HUD 状态与快照', async (t) => {
   const { base } = await startService(t);
   const status = await (await fetch(base + '/api/status')).json();
@@ -151,4 +196,6 @@ test('拒绝跨站 Origin 的 POST', async (t) => {
     body: JSON.stringify({ action: 'start' }),
   });
   assert.equal(res.status, 403);
+  assert.equal(res.headers.get('access-control-allow-origin'), null);
+  assert.equal((await res.json()).error, 'cross-origin refused');
 });

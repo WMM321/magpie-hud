@@ -32,12 +32,22 @@ function sendJson(res, status, body) {
   res.end(data);
 }
 
-// magpie web 把服务页放在 sandbox（opaque origin）里，它对本服务的 fetch 是跨域，
-// 浏览器要求 CORS。只对 Origin: null 放行；普通网页的 Origin 拿不到这个头。
+// Magpie 桌面窗口的页面 origin 是 http://wails.localhost（Wails webview）；
+// magpie web 的沙盒页是 opaque origin（Origin: null）；直接打开服务页时也可能带本机 origin。
+// 只放行这三类，且 ACAO 必须回声具体 origin，不能用 *（null origin 也不接受 *）。
+const ALLOWED_ORIGIN = /^(?:https?:\/\/(?:127\.0\.0\.1|localhost|wails\.localhost|\[::1\])(?::\d+)?|null)$/i;
+
+/** @param {string} origin */
+export function isAllowedOrigin(origin) {
+  if (!origin) return true; // 同源请求不带 Origin
+  return ALLOWED_ORIGIN.test(origin);
+}
+
 function corsHeaders(req) {
-  if (String(req.headers.origin ?? '') !== 'null') return {};
+  const origin = String(req.headers.origin ?? '');
+  if (!origin || !isAllowedOrigin(origin)) return {};
   return {
-    'Access-Control-Allow-Origin': 'null',
+    'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Access-Control-Max-Age': '600',
@@ -123,9 +133,9 @@ export function createService({ hud, collector, uiFile = path.join(HERE, 'ui.htm
         sendJson(res, 415, { error: 'content-type must be application/json' });
         return;
       }
-      // 本地服务不开放跨域：带 Origin 的跨站请求一律拒绝（页面自身同源不带 Origin）。
+      // 本地服务不开放跨域：只接受 Magpie 窗口、magpie web 沙盒页与本机来源。
       const origin = String(req.headers.origin ?? '');
-      if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(origin)) {
+      if (!isAllowedOrigin(origin)) {
         sendJson(res, 403, { error: 'cross-origin refused' });
         return;
       }
