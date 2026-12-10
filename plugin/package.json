@@ -1,16 +1,40 @@
 {
-  "name": "magpie-hud-launcher",
-  "version": "0.1.0",
+  "name": "magpie-hud",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "main": "./index.mjs",
-  "description": "随 Magpie 插件宿主启动并看护 magpie-hud 悬浮窗",
+  "description": "Magpie HUD 随 Magpie 启动的看护、状态页与工具（网关只读）",
+  "keywords": [
+    "magpie-plugin",
+    "magpie-page"
+  ],
   "magpie": {
     "options": {
       "enabled": true,
       "exePath": "",
       "respawnSeconds": 30,
-      "staleSeconds": 90
+      "staleSeconds": 90,
+      "controlPort": 3477,
+      "opacity": 0.9,
+      "alwaysOnTop": true,
+      "clickThrough": false,
+      "width": 340,
+      "height": 150
+    },
+    "page": {
+      "title": "Magpie HUD",
+      "titles": {
+        "zh": "Magpie HUD",
+        "zh-TW": "Magpie HUD"
+      },
+      "file": "page.html",
+      "icon": "icon.png",
+      "keepAlive": true,
+      "service": {
+        "port": 3477,
+        "option": "controlPort"
+      }
     }
   }
 }

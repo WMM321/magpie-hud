@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Magpie HUD</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f7f9;
+        --card: #ffffff;
+        --line: #e3e6ea;
+        --fg: #1f2328;
+        --muted: #6b7280;
+        --accent: #3b82f6;
+        --ok: #16a34a;
+        --bad: #dc2626;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #17191d;
+          --card: #1f2228;
+          --line: #2c3038;
+          --fg: #e7e9ee;
+          --muted: #969ca8;
+          --accent: #60a5fa;
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; background: var(--bg); color: var(--fg);
+        font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+      body { padding: 18px 20px 28px; }
+      h1 { font-size: 16px; margin: 0 0 2px; letter-spacing: .2px; }
+      h2 { font-size: 12px; margin: 0 0 10px; color: var(--muted); font-weight: 600;
+        text-transform: uppercase; letter-spacing: .5px; }
+      .sub { color: var(--muted); font-size: 12px; margin-bottom: 16px; }
+      .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+        padding: 14px 16px; margin-bottom: 12px; }
+      .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px;
+        background: var(--muted); vertical-align: 1px; }
+      .dot.on { background: var(--ok); }
+      .dot.off { background: var(--bad); }
+      .row { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: baseline; }
+      .kv { display: flex; gap: 6px; align-items: baseline; }
+      .kv .k { color: var(--muted); }
+      .kv .v { font-variant-numeric: tabular-nums; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+      button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--fg);
+        border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+      button:hover { border-color: var(--accent); }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+      button.danger { color: var(--bad); }
+      button:disabled { opacity: .5; cursor: default; }
+      .tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+      .metric { padding: 2px 0; }
+      .metric .label { color: var(--muted); font-size: 11px; }
+      .metric .value { font-size: 20px; font-variant-numeric: tabular-nums; }
+      label.field { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+      label.field > span:first-child { color: var(--muted); width: 76px; flex: none; }
+      input[type="number"] { width: 84px; font: inherit; padding: 4px 6px; border: 1px solid var(--line);
+        border-radius: 6px; background: transparent; color: var(--fg); }
+      input[type="range"] { width: 160px; }
+      .hint { color: var(--muted); font-size: 11px; margin-top: 8px; }
+      #toast { position: fixed; left: 20px; right: 20px; bottom: 14px; padding: 8px 12px;
+        border-radius: 8px; background: #111827; color: #fff; font-size: 12px; opacity: 0;
+        transition: opacity .2s; pointer-events: none; }
+      #toast.show { opacity: .92; }
+      #toast.bad { background: #7f1d1d; }
+      .pill { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
+        padding: 1px 8px; }
+    </style>
+  </head>
+  <body>
+    <h1>Magpie HUD</h1>
+    <div class="sub">悬浮窗状态、启停与运行时配置 · 网关只读</div>
+
+    <div class="card">
+      <div class="row" style="justify-content: space-between">
+        <div class="row">
+          <span><span id="state-dot" class="dot"></span><strong id="state-text">检查中…</strong></span>
+          <span class="kv"><span class="k">pid</span><span class="v" id="pid">—</span></span>
+          <span class="kv"><span class="k">版本</span><span class="v" id="version">—</span></span>
+          <span class="kv"><span class="k">心跳</span><span class="v" id="age">—</span></span>
+        </div>
+        <span class="pill" id="gateway">网关 —</span>
+      </div>
+      <div class="row" style="margin-top: 10px">
+        <span class="kv"><span class="k">窗口</span><span class="v mono" id="bounds">—</span></span>
+        <span class="kv"><span class="k">透明度</span><span class="v" id="opacity">—</span></span>
+        <span class="kv"><span class="k">置顶</span><span class="v" id="ontop">—</span></span>
+        <span class="kv"><span class="k">穿透</span><span class="v" id="click">—</span></span>
+        <span class="kv"><span class="k">可见</span><span class="v" id="visible">—</span></span>
+      </div>
+      <div class="row" style="margin-top: 8px">
+        <span class="kv"><span class="k">exe</span><span class="v mono" id="exe" style="word-break: break-all">—</span></span>
+      </div>
+      <div class="tools">
+        <button id="btn-start" class="primary">启动</button>
+        <button id="btn-stop" class="danger">停止</button>
+        <button id="btn-restart">重启</button>
+        <button id="btn-toggle">显示 / 隐藏</button>
+        <button id="btn-refresh">刷新状态</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>实时读数</h2>
+      <div class="grid">
+        <div class="metric"><div class="label">实时速率（估算）</div><div class="value" id="rt">—</div></div>
+        <div class="metric"><div class="label">近 5 分钟生成速度</div><div class="value" id="avg">—</div></div>
+        <div class="metric"><div class="label">今日 Token</div><div class="value" id="tokens">—</div></div>
+        <div class="metric"><div class="label">今日费用</div><div class="value" id="cost">—</div></div>
+        <div class="metric"><div class="label">缓存命中（今日）</div><div class="value" id="cache-today">—</div></div>
+        <div class="metric"><div class="label">缓存命中（7 日）</div><div class="value" id="cache-7d">—</div></div>
+        <div class="metric"><div class="label">运行中 / 等待</div><div class="value" id="conc">—</div></div>
+      </div>
+      <div class="hint" id="snapshot-hint">—</div>
+    </div>
+
+    <div class="card">
+      <h2>运行时配置</h2>
+      <label class="field"><span>透明度</span>
+        <input type="range" id="f-opacity" min="40" max="100" step="1" />
+        <span id="f-opacity-value" class="mono">—</span>
+      </label>
+      <label class="field"><span>置顶</span><input type="checkbox" id="f-ontop" /></label>
+      <label class="field"><span>鼠标穿透</span><input type="checkbox" id="f-click" /></label>
+      <label class="field"><span>宽 × 高</span>
+        <input type="number" id="f-width" min="320" max="4000" step="2" />
+        <span>×</span>
+        <input type="number" id="f-height" min="120" max="4000" step="2" />
+      </label>
+      <div class="tools">
+        <button id="btn-save" class="primary">保存并应用</button>
+        <button id="btn-reset">位置重置</button>
+      </div>
+      <div class="hint">设置写入 <span class="mono">%APPDATA%\magpie-hud\settings.json</span>；正在运行的 HUD 会立即应用，重启后仍保留。</div>
+    </div>
+
+    <div id="toast"></div>
+
+    <script>
+      (() => {
+        const $ = (id) => document.getElementById(id);
+        let timer = null;
+        let last = null;
+
+        const fmt = (value, digits = 1) =>
+          typeof value === "number" && Number.isFinite(value) ? value.toFixed(digits) : "—";
+        const pct = (value) =>
+          typeof value === "number" && Number.isFinite(value) ? (value * 100).toFixed(1) + "%" : "—";
+        const dur = (ms) => {
+          if (typeof ms !== "number" || !Number.isFinite(ms)) return "—";
+          if (ms < 1000) return Math.round(ms) + "ms";
+          if (ms < 60000) return (ms / 1000).toFixed(0) + "s";
+          return (ms / 60000).toFixed(1) + "min";
+        };
+        const tok = (value) => {
+          if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+          if (value >= 1e9) return (value / 1e9).toFixed(2) + "B";
+          if (value >= 1e6) return (value / 1e6).toFixed(1) + "M";
+          if (value >= 1e3) return (value / 1e3).toFixed(1) + "K";
+          return String(Math.round(value));
+        };
+
+        function toast(message, bad = false) {
+          const el = $("toast");
+          el.textContent = message;
+          el.className = "show" + (bad ? " bad" : "");
+          clearTimeout(toast._t);
+          toast._t = setTimeout(() => { el.className = ""; }, 3200);
+        }
+
+        // 用相对路径：被 Magpie 反代到 _magpie/service/ 时仍然落在同一个服务上。
+        async function api(path, body) {
+          const res = await fetch(path.replace(/^\//, ""), body === undefined ? {} : {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+          return data;
+        }
+
+        function paint(status) {
+          last = status;
+          const running = !!status.running;
+          $("state-dot").className = "dot " + (running ? "on" : "off");
+          $("state-text").textContent = running ? "运行中" : "未运行";
+          $("pid").textContent = status.pid ?? "—";
+          $("version").textContent = status.version || "—";
+          $("age").textContent = running ? dur(status.heartbeatAgeMs) + " 前" : "—";
+          const s = status.settings || {};
+          $("bounds").textContent = s.width + " × " + s.height +
+            (typeof s.x === "number" && typeof s.y === "number" ? " @ " + s.x + "," + s.y : " · 居中");
+          $("opacity").textContent = typeof s.opacity === "number" ? Math.round(s.opacity * 100) + "%" : "—";
+          $("ontop").textContent = s.alwaysOnTop ? "开" : "关";
+          $("click").textContent = s.clickThrough ? "开" : "关";
+          $("visible").textContent = s.windowHidden ? "隐藏" : "显示";
+          $("exe").textContent = status.exe?.path || "未找到";
+
+          $("f-opacity").value = String(Math.round((s.opacity ?? 0.9) * 100));
+          $("f-opacity-value").textContent = Math.round((s.opacity ?? 0.9) * 100) + "%";
+          $("f-ontop").checked = s.alwaysOnTop !== false;
+          $("f-click").checked = s.clickThrough === true;
+          $("f-width").value = String(s.width ?? 340);
+          $("f-height").value = String(s.height ?? 150);
+
+          $("btn-stop").disabled = !running;
+          $("btn-toggle").disabled = !running;
+          $("btn-reset").disabled = !running;
+
+          paintSnapshot(status.snapshot);
+        }
+
+        function paintSnapshot(snapshot) {
+          const online = snapshot ? snapshot.online !== false : null;
+          $("gateway").textContent = online === null ? "网关 —" : online ? "网关在线" : "网关离线";
+          if (!snapshot) {
+            for (const id of ["rt", "avg", "tokens", "cost", "cache-today", "cache-7d", "conc"]) $(id).textContent = "—";
+            $("snapshot-hint").textContent = "暂无快照（等待采集）";
+            return;
+          }
+          const rt = snapshot.realtime || {};
+          const sampled = rt.sampled ?? 0;
+          const running = snapshot.concurrency?.running ?? 0;
+          $("rt").textContent = running > 0 && sampled === 0 ? "—" : fmt(rt.total, 1) + " tok/s";
+          $("avg").textContent = fmt(snapshot.avg5m, 1) + " tok/s";
+          $("tokens").textContent = tok(snapshot.today?.tokens);
+          const cost = snapshot.today?.cost;
+          const unpriced = snapshot.today?.unpriced > 0 ? " · " + snapshot.today.unpriced + " 次未定价" : "";
+          $("cost").textContent = typeof cost === "number" ? "$" + cost.toFixed(2) + unpriced : "—";
+          $("cache-today").textContent = pct(snapshot.today?.cacheHit);
+          $("cache-7d").textContent = pct(snapshot.cache7d);
+          $("conc").textContent = running + " / " + (snapshot.concurrency?.waiting ?? 0);
+          const parts = ["更新于 " + new Date(snapshot.ts || Date.now()).toLocaleTimeString()];
+          if (snapshot.stale) parts.push("数据可能过期");
+          if (snapshot.lastError?.message) parts.push("最近错误：" + snapshot.lastError.message);
+          $("snapshot-hint").textContent = parts.join(" · ");
+        }
+
+        async function refresh() {
+          try {
+            paint(await api("/api/status"));
+          } catch (err) {
+            toast("读取状态失败：" + err.message, true);
+          }
+        }
+
+        async function act(action) {
+          const labels = { start: "启动", stop: "停止", restart: "重启", show: "显示", hide: "隐藏", toggle: "切换显示" };
+          try {
+            const result = await api("/api/action", { action });
+            if (result.error) toast(labels[action] + "失败：" + result.error, true);
+            else toast(labels[action] + "完成");
+            await refresh();
+          } catch (err) {
+            toast(labels[action] + "失败：" + err.message, true);
+          }
+        }
+
+        async function save() {
+          const patch = {
+            opacity: Number($("f-opacity").value) / 100,
+            alwaysOnTop: $("f-ontop").checked,
+            clickThrough: $("f-click").checked,
+            width: Number($("f-width").value),
+            height: Number($("f-height").value),
+          };
+          try {
+            const result = await api("/api/config", { patch });
+            toast("配置已保存" + (last?.running ? "并应用" : "，下次启动生效"));
+            paint({ ...last, settings: result.settings });
+          } catch (err) {
+            toast("保存失败：" + err.message, true);
+          }
+        }
+
+        $("btn-start").onclick = () => act("start");
+        $("btn-stop").onclick = () => act("stop");
+        $("btn-restart").onclick = () => act("restart");
+        $("btn-toggle").onclick = () => act("toggle");
+        $("btn-refresh").onclick = () => refresh();
+        $("btn-save").onclick = () => save();
+        $("btn-reset").onclick = async () => {
+          try {
+            await api("/api/reset-position", {});
+            toast("窗口位置已重置");
+            await refresh();
+          } catch (err) {
+            toast("位置重置失败：" + err.message, true);
+          }
+        };
+        $("f-opacity").oninput = () => {
+          $("f-opacity-value").textContent = $("f-opacity").value + "%";
+        };
+
+        refresh();
+        timer = setInterval(refresh, 2000);
+        addEventListener("pagehide", () => clearInterval(timer));
+      })();
+    </script>
+  </body>
+</html>

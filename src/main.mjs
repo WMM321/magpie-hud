@@ -10,10 +10,11 @@ import { Collector } from './collect.mjs';
 import { resolveGateway } from './gateway.mjs';
 import { clampOpacity, loadSettings, resolveStartBounds, saveSettings } from './settings.mjs';
 import { startHeartbeat, writeHeartbeat } from './heartbeat.mjs';
+import { readControl, shouldApply } from './control.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const SELFTEST = process.env.MAGPIE_HUD_SELFTEST === '1';
 const START_CHECK = process.env.MAGPIE_HUD_START_CHECK === '1';
 const START_CHECK_MS = Number(process.env.MAGPIE_HUD_START_CHECK_MS) || 2000;
@@ -47,9 +48,11 @@ let tray = null;
 let collector = null;
 let hb = null;
 let quitting = false;
+let lastControlSeq = 0;
 let settings = { ...loadSettings(path.join(app.getPath('userData'), 'settings.json')) };
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+const controlFile = () => path.join(app.getPath('userData'), 'control.json');
 
 function persistSettings() {
   try {
@@ -120,6 +123,60 @@ function toggleWindow() {
   if (!win || win.isDestroyed()) return;
   if (win.isVisible()) hideWindow();
   else showWindow();
+}
+
+// 外部（插件页面/工具）把设置写进 settings.json 后发来 apply-settings：
+// 重新读盘并整体应用一次，窗口不必重启。
+function applySettingsFromDisk({ resetPosition = false } = {}) {
+  settings = { ...loadSettings(settingsFile()) };
+  if (win && !win.isDestroyed()) {
+    win.setAlwaysOnTop(settings.alwaysOnTop);
+    win.setIgnoreMouseEvents(settings.clickThrough, { forward: true });
+    const displays = screen.getAllDisplays();
+    const primary = screen.getPrimaryDisplay();
+    const source = resetPosition ? { ...settings, x: null, y: null } : settings;
+    const bounds = resolveStartBounds(source, displays, primary);
+    win.setBounds(bounds);
+    if (settings.windowHidden) win.hide();
+    else {
+      win.show();
+      sendOpacity();
+    }
+  }
+  persistSettings();
+  refreshTrayMenu();
+}
+
+function handleControl(control) {
+  if (!control) return;
+  if (control.action === 'quit') {
+    quitApp();
+  } else if (control.action === 'show') {
+    showWindow();
+  } else if (control.action === 'hide') {
+    hideWindow();
+  } else if (control.action === 'toggle') {
+    toggleWindow();
+  } else if (control.action === 'apply-settings') {
+    applySettingsFromDisk();
+  } else if (control.action === 'reset-position') {
+    applySettingsFromDisk({ resetPosition: true });
+  }
+}
+
+function startControlWatch() {
+  // 以启动时已有的 seq 为基线：早于本次启动的指令不再执行。
+  lastControlSeq = readControl(controlFile())?.seq ?? 0;
+  setInterval(() => {
+    const control = readControl(controlFile());
+    if (!shouldApply(lastControlSeq, control)) return;
+    lastControlSeq = control.seq;
+    try {
+      handleControl(control);
+    } catch {
+      // 单条指令失败不影响轮询
+    }
+  }, 500);
 }
 
 function quitApp() {
@@ -314,6 +371,7 @@ app.whenReady().then(() => {
   tray.setToolTip('Magpie HUD');
   tray.setContextMenu(buildTrayMenu());
   tray.on('click', toggleWindow);
+  startControlWatch();
 
   const { base, key } = resolveGateway(process.env);
   collector = new Collector({ base, key });

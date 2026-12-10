@@ -9,8 +9,9 @@
     "verify": "node src/selftest-ui.mjs",
     "build": "node scripts/build.mjs",
     "dist": "node scripts/build.mjs",
-    "install-plugin": "node scripts/plugin-cli.mjs add",
-    "uninstall-plugin": "node scripts/plugin-cli.mjs rm",
+    "install-plugin": "node scripts/install-plugin.mjs",
+    "uninstall-plugin": "node scripts/install-plugin.mjs --remove",
+    "sync-plugin": "node scripts/sync-plugin-lib.mjs",
     "test": "node --test"
   },
   "devDependencies": {

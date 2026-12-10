@@ -1,142 +1,139 @@
-// Magpie 启动器插件：插件宿主启动时与之后每 respawnSeconds 秒检查 HUD 心跳，
-// 不在就 detached 拉起；只负责看护，停用插件不会结束已在运行的 HUD。
+// Magpie 插件入口：一个插件同时提供
+//   - 看护（随宿主启动并每 respawnSeconds 秒补拉 HUD）
+//   - 页面服务（page.html 跳到 127.0.0.1:<controlPort>，由本服务提供状态/操作/配置 UI）
+//   - 工具（hud_status / hud_start / hud_stop / hud_restart / hud_config）
+// 只读网关；不碰 Magpie 的 providers/groups/keys。
 
-import { spawn } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { DEFAULT_STALE_SECONDS, shouldLaunch } from './decide.mjs';
-import { resolveExe } from './exe.mjs';
+import http from 'node:http';
 
-const TAG = '[magpie-hud-launcher]';
-const DEFAULT_RESPAWN_SECONDS = 30;
+import { Collector } from './lib/collect.mjs';
+import { resolveGateway } from './lib/gateway.mjs';
+import { createHud } from './hud.mjs';
+import { createService } from './service.mjs';
+import { createHudTools } from './tools.mjs';
+import { startWatchdog } from './watchdog.mjs';
+
+const TAG = '[magpie-hud]';
+export const DEFAULT_CONTROL_PORT = 3477;
+
+/** @type {{service: ReturnType<typeof createService>, collector: Collector, tools: object} | null} */
+let active = null;
 
 /**
  * @param {{options?: Record<string, unknown>, onDispose?: (fn: () => void) => void}} [ctx]
- * @returns {Promise<() => void>} dispose：清定时器，不杀 HUD
  */
-export default async function magpieHudLauncher(ctx = {}) {
+export default async function magpieHud(ctx = {}) {
   const options = /** @type {Record<string, unknown>} */ (ctx.options ?? {});
-  const enabled = options.enabled !== false;
-  const respawnSeconds = positiveNumber(options.respawnSeconds, DEFAULT_RESPAWN_SECONDS);
-  const staleSeconds = positiveNumber(options.staleSeconds, DEFAULT_STALE_SECONDS);
-  const loadedAt = Date.now();
-  const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-  const heartbeatFile = path.join(appData, 'magpie-hud', 'alive');
+  if (active) return { tool: active.tools };
 
-  /** @type {NodeJS.Timeout | null} */
-  let timer = null;
-  let stopped = false;
-  let missingLogged = false;
-  let envMissingLogged = false;
-  /** @type {string | null} */
-  let lastDecision = null;
+  const log = (message) => console.log(TAG, message);
+  const hud = createHud({ env: process.env });
 
-  const log = (/** @type {string} */ message) => console.log(TAG, message);
+  // 插件 options 只作为首次生成 settings.json 的初值；之后以页面/托盘写入的设置为准。
+  const seeded = hud.ensureInitialSettings(options);
+  if (seeded.created) log('已按插件 options 生成初始 settings.json');
 
-  const launch = (/** @type {string} */ exe) => {
-    try {
-      // 交给系统 shell（explorer）创建进程：插件宿主用 Job Object 管子进程，
-      // 直接 spawn/cmd start 都会随宿主重启被连带结束；explorer 在宿主作业之外拉起窗口。
-      const child = spawn('explorer.exe', [exe], { detached: true, stdio: 'ignore' });
-      child.on('error', (err) => log(`拉起失败: ${err.message}`));
-      child.unref();
-      log(`已拉起 HUD（${exe}）`);
-    } catch (err) {
-      log(`拉起失败: ${/** @type {Error} */ (err).message}`);
-    }
-  };
+  const { base, key } = resolveGateway(process.env);
+  const collector = new Collector({ base, key });
 
-  const tick = () => {
-    if (stopped || !enabled) return;
-    const { exe, source } = resolveExe({
-      env: process.env,
-      optionExe: typeof options.exePath === 'string' ? options.exePath : '',
-      localAppData: process.env.LOCALAPPDATA || '',
-    });
-    // MAGPIE_HUD_EXE 指向不存在的文件时只提示一次，随后按优先级继续回落。
-    if (process.env.MAGPIE_HUD_EXE && source !== 'MAGPIE_HUD_EXE' && !envMissingLogged) {
-      envMissingLogged = true;
-      log(`MAGPIE_HUD_EXE 指向的文件不存在（${process.env.MAGPIE_HUD_EXE}），按优先级回落`);
-    }
-    if (source === 'MAGPIE_HUD_EXE') envMissingLogged = false;
-    if (!exe) {
-      if (!missingLogged) {
-        missingLogged = true;
-        log('未找到 HUD 可执行文件（已查 MAGPIE_HUD_EXE、exePath、%LOCALAPPDATA%\\Programs\\magpie-hud、E 盘构建产物），暂不拉起');
-      }
-      return;
-    }
-    missingLogged = false;
+  const service = createService({ hud, collector, log });
+  const port = positivePort(options.controlPort) ?? DEFAULT_CONTROL_PORT;
+  let disposed = false;
+  let retryTimer = null;
+  const bound = await listenWithRetry(service, port, log);
+  if (bound) {
+    collector.start();
+  } else {
+    // 旧宿主进程可能还占着端口并继续提供同一份页面：先复用，同时后台重试接管。
+    retryTimer = setInterval(async () => {
+      if (disposed) return;
+      const ok = await tryListen(service, port, log);
+      if (!ok) return;
+      clearInterval(retryTimer);
+      retryTimer = null;
+      collector.start();
+      log(`页面服务已接管 http://127.0.0.1:${port}/`);
+    }, 15_000);
+    retryTimer.unref?.();
+  }
 
-    const heartbeat = readHeartbeat(heartbeatFile);
-    const alive = isAlive(heartbeat?.pid);
-    const decision = shouldLaunch(heartbeat, { now: Date.now(), alive, loadedAt, staleSeconds });
-    if (decision !== lastDecision) {
-      lastDecision = decision;
-      if (decision === 'running') log('HUD 正在运行，保持不动');
-      if (decision === 'quit-by-user') log('用户已在托盘主动退出，本次加载期间不再拉起');
-    }
-    if (decision === 'launch') launch(exe);
-  };
+  const stopWatchdog = startWatchdog({ options, log, onDispose: ctx.onDispose });
+  const tools = createHudTools(hud);
 
   const dispose = () => {
-    if (stopped) return;
-    stopped = true;
-    if (timer) clearInterval(timer);
-    timer = null;
-    log('看护已停止（已在运行的 HUD 保持不动）');
+    if (!active) return;
+    active = null;
+    disposed = true;
+    if (retryTimer) clearInterval(retryTimer);
+    retryTimer = null;
+    stopWatchdog();
+    collector.stop();
+    service.close().catch(() => {});
   };
-
   if (typeof ctx.onDispose === 'function') {
     try {
       ctx.onDispose(dispose);
     } catch (err) {
-      log(`注册 onDispose 失败: ${/** @type {Error} */ (err).message}`);
+      log(`注册 onDispose 失败: ${err?.message ?? err}`);
     }
   }
 
-  tick();
-  if (enabled) {
-    timer = setInterval(tick, respawnSeconds * 1000);
-    timer.unref?.();
-  }
-
-  return dispose;
+  active = { service, collector, tools };
+  return { tool: tools };
 }
 
-/**
- * @param {unknown} value
- * @param {number} fallback
- */
-function positiveNumber(value, fallback) {
+function positivePort(value) {
   const n = Number(value);
-  return Number.isFinite(n) && n > 0 ? n : fallback;
+  return Number.isInteger(n) && n > 0 && n <= 65535 ? n : null;
 }
 
-/**
- * @param {string} file
- * @returns {import('./decide.mjs').Heartbeat | null}
- */
-function readHeartbeat(file) {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
+// 宿主重启时旧进程可能还占着端口一会儿：EADDRINUSE 时重试，别让页面永久打不开。
+async function listenWithRetry(service, port, log, attempts = 10) {
+  for (let i = 0; i < attempts; i += 1) {
+    const ok = await tryListen(service, port, log);
+    if (ok) {
+      log(`页面服务已监听 http://127.0.0.1:${port}/`);
+      return true;
+    }
+    if (i === 0) log(`端口 ${port} 被占用（可能在重启宿主），稍后重试`);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
   }
+  const healthy = await probeHealth(port);
+  log(
+    healthy
+      ? `端口 ${port} 上已有 magpie-hud 页面服务（旧宿主），先复用并在后台重试接管`
+      : `页面服务监听 ${port} 失败: 端口持续被占用`,
+  );
+  return false;
 }
 
-/**
- * EPERM 也算存活（进程存在但当前用户无权限探测）。
- * @param {unknown} pid
- */
-function isAlive(pid) {
-  if (!Number.isInteger(pid) || /** @type {number} */ (pid) <= 0) return false;
+async function tryListen(service, port, log) {
   try {
-    process.kill(/** @type {number} */ (pid), 0);
+    await service.listen(port);
     return true;
   } catch (err) {
-    return /** @type {NodeJS.ErrnoException} */ (err).code === 'EPERM';
+    if (err?.code !== 'EADDRINUSE') log(`页面服务监听 ${port} 失败: ${err?.message ?? err}`);
+    return false;
   }
+}
+
+function probeHealth(port, timeoutMs = 1000) {
+  return new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/api/health', timeout: timeoutMs }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => {
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')).service === 'magpie-hud');
+        } catch {
+          resolve(false);
+        }
+      });
+    });
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+    req.on('error', () => resolve(false));
+  });
 }
