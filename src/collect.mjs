@@ -2,7 +2,13 @@
 
 import { fetchTrace, fetchUsage, fetchRequests, fetchConcurrency } from './gateway.mjs';
 import { createTraceState, mergeTrace } from './trace.mjs';
-import { createRateTracker, addSample, recordCompletion, addRequestRows } from './rates.mjs';
+import {
+  createRateTracker,
+  addSample,
+  recordCompletion,
+  addRequestRows,
+  pruneCompletions,
+} from './rates.mjs';
 import { buildSnapshot } from './metrics.mjs';
 
 export const BASE_INTERVALS = {
@@ -73,6 +79,14 @@ export class Collector {
         if (route.done === true) recordCompletion(this.tracker, route, now);
         else addSample(this.tracker, route, now);
       }
+      // 采样表与路由表同步：已不在路由表中的 routeId 采样残留要清掉。
+      // 条件是「不在 routes 里」——done:true 的路由在上面的循环里已被
+      // recordCompletion 读过并清掉采样，不受影响。
+      for (const routeId of [...this.tracker.samples.keys()]) {
+        if (!this.traceState.routes.has(routeId)) this.tracker.samples.delete(routeId);
+      }
+      // 丢弃窗口外的完成条目，保证长期运行内存不涨。
+      pruneCompletions(this.tracker, now);
       this.markOk('trace', now);
     } catch (err) {
       this.markFail('trace', err, now);
@@ -114,6 +128,7 @@ export class Collector {
     try {
       const res = await fetchRequests(this.base, this.key, 'today', 50, 0);
       addRequestRows(this.tracker, res?.rows ?? [], now);
+      pruneCompletions(this.tracker, now);
       this.markOk('requests', now);
     } catch (err) {
       this.markFail('requests', err, now);

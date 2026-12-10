@@ -9,6 +9,8 @@ import { resetInflight } from '../src/gateway.mjs';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const fixture = (name) => JSON.parse(readFileSync(path.join(dir, 'fixtures', name), 'utf8'));
+/** 现实量级基准时间，与 fixtures 里的时间戳对齐。 */
+const T0 = Date.parse('2026-12-10T01:32:53.654Z');
 const F = {
   trace: fixture('trace-initial.json'),
   usageToday: fixture('usage-today.json'),
@@ -51,8 +53,8 @@ test('tick 汇总四类接口生成快照', async () => {
   await withGateway(
     (req, res) => route(req, res),
     async (base) => {
-      const collector = new Collector({ base, now: () => 2000 });
-      await collector.tick(2000);
+      const collector = new Collector({ base, now: () => T0 });
+      await collector.tick(T0);
       assert.equal(collector.online, true);
       assert.equal(collector.stale, false);
       const snap = collector.snapshot;
@@ -82,8 +84,8 @@ test('单接口失败标记 stale 且不影响其他接口', async () => {
       route(req, res);
     },
     async (base) => {
-      const collector = new Collector({ base, now: () => 2000 });
-      await collector.tick(2000);
+      const collector = new Collector({ base, now: () => T0 });
+      await collector.tick(T0);
       assert.equal(collector.stale, true);
       assert.match(collector.lastError.message, /HTTP 500/);
       assert.equal(collector.snapshot.concurrency.running, 2);
@@ -100,11 +102,11 @@ test('网关连续不可达超过 10s 后 offline', async () => {
       res.end('down');
     },
     async (base) => {
-      let now = 2000;
+      let now = T0;
       const collector = new Collector({ base, now: () => now });
       await collector.tick(now);
       assert.equal(collector.online, true);
-      now = 2000 + 11000;
+      now = T0 + 11000;
       await collector.tick(now);
       assert.equal(collector.online, false);
       assert.equal(collector.snapshot.online, false);
@@ -126,17 +128,17 @@ test('离线时降频到 5s，恢复响应后 online 复位', async () => {
       route(req, res);
     },
     async (base) => {
-      let now = 2000;
+      let now = T0;
       const collector = new Collector({ base, now: () => now });
       await collector.tick(now);
-      now = 13000;
+      now = T0 + 11000;
       await collector.tick(now);
       assert.equal(collector.online, false);
-      now = 18000;
+      now = T0 + 16000;
       await collector.tick(now);
       assert.equal(collector.nextAt.trace - now, 5000);
       down = false;
-      now = 23000;
+      now = T0 + 21000;
       await collector.tick(now);
       assert.equal(collector.online, true);
       assert.equal(collector.snapshot.online, true);
@@ -151,4 +153,71 @@ test('start 与 stop 管理定时器', () => {
   assert.ok(collector.timer);
   collector.stop();
   assert.equal(collector.timer, null);
+});
+
+test('pollTrace 后清理不在路由表中的采样残留', async () => {
+  await withGateway(
+    (req, res) => route(req, res),
+    async (base) => {
+      const collector = new Collector({ base, now: () => T0 });
+      await collector.tick(T0);
+      // 手工塞一个网关已丢弃的 routeId 采样
+      collector.tracker.samples.set('ghost', [{ estTok: 10, contentAt: T0 - 100 }]);
+      assert.equal(collector.tracker.samples.has('ghost'), true);
+      await collector.tick(T0 + 500);
+      assert.equal(collector.tracker.samples.has('ghost'), false);
+      // 仍在路由表中的进行中路由，其采样必须保留
+      assert.equal(collector.tracker.samples.has('a'), true);
+      assert.equal(collector.tracker.samples.has('c'), true);
+    },
+  );
+});
+
+test('pollTrace 与 pollRequests 后调用 pruneCompletions 清掉窗口外完成条目', async () => {
+  await withGateway(
+    (req, res) => route(req, res),
+    async (base) => {
+      let now = T0;
+      const collector = new Collector({ base, now: () => now });
+      await collector.tick(now);
+      // 注入一条远早于窗口的完成条目
+      collector.tracker.completions.push({ routeId: 'old', out: 5000, at: 100, rate: null });
+      now = T0 + 500;
+      await collector.tick(now);
+      assert.equal(
+        collector.tracker.completions.some((entry) => entry.routeId === 'old'),
+        false,
+      );
+    },
+  );
+});
+
+test('requests 回补的 ISO 行进入 5 分钟平均', async () => {
+  const isoRows = {
+    ...F.requests,
+    rows: [
+      {
+        ...F.requests.rows[0],
+        route_id: 'iso-row',
+        t: new Date(Date.now() - 60_000).toISOString(),
+        out: 600,
+      },
+    ],
+  };
+  await withGateway(
+    (req, res) => {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      if (url.pathname === '/v1/magpie/usage/requests') return json(res, isoRows);
+      return route(req, res);
+    },
+    async (base) => {
+      const now = Date.now();
+      const collector = new Collector({ base, now: () => now });
+      await collector.tick(now);
+      const entry = collector.tracker.completions.find((item) => item.routeId === 'iso-row');
+      assert.ok(entry, 'ISO 行应进入完成缓冲');
+      assert.equal(entry.out, 600);
+      assert.ok(Math.abs(entry.at - now) <= 61_000);
+    },
+  );
 });

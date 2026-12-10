@@ -1,9 +1,39 @@
 // 实时速率与近 5 分钟平均：采样窗口、真实 out 环形缓冲，全部纯函数。
+//
+// 口径说明（重要，勿误用）：
+// - estTok 是网关给的【估算值】，其绝对值与真实 out 存在最大约 -62% 的偏差，
+//   因此 estTok 不可直接当作「已输出 token 数」展示或累加。
+// - 实时速率只能用【相邻采样的差分】计算：ΔestTok / ΔcontentAt。
+//   差分会抵消掉那个常数级偏差，实测差分速率 28.9 tok/s 与真实 30.0 tok/s 接近。
+// - 路由完成后的真实速率只能用 out / ((ms - ttft) / 1000)。
 
 const SAMPLE_WINDOW_MS = 3000;
 const MAX_SAMPLE_GAP_MS = 5000;
 const AVG_WINDOW_MS = 300_000;
 const MAX_COMPLETIONS = 5000;
+/** 允许的时钟超前容差：本机时钟慢于网关时，刚完成的行不至于被判为未来。 */
+const FUTURE_TOLERANCE_MS = 5000;
+
+/**
+ * 解析请求行的时间戳为毫秒。
+ * 支持 ISO 8601 字符串（含时区偏移）、数字毫秒、数字秒（按量级判定）。
+ * 解析失败返回 null。
+ * @param {unknown} value
+ * @returns {number|null}
+ */
+export function parseTimestamp(value) {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return null;
+    // 量级判定：1e11 毫秒 ≈ 1973-03，1e11 秒 ≈ 公元 5138 年。
+    // 因此小于 1e11 一律按秒解释（现代毫秒时间戳约 1.8e12）。
+    return Math.abs(value) < 1e11 ? Math.round(value * 1000) : Math.round(value);
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  return null;
+}
 
 /** 创建速率追踪器。 */
 export function createRateTracker() {
@@ -110,25 +140,32 @@ export function recordCompletion(tracker, route, now = Date.now()) {
  * 把 requests 接口回补的行按 route_id 去重并入完成缓冲。
  * 时间戳无法解析的行直接丢弃（不用 now 兜底，否则会全部算作「刚刚完成」，
  * 使 5 分钟平均速率虚高数倍）；落在 5 分钟窗口外的行同样不进缓冲。
+ * 同一 route_id 可能因重试出现多行（429 失败行 out=0 + 200 成功行 out>0），
+ * 去重时取窗口内 out 最大的那条，既不重复计数也不丢成功输出。
  * @param {object} tracker
  * @param {object[]} rows
  * @param {number} [now]
  * @returns {object[]} 实际新增的条目
  */
 export function addRequestRows(tracker, rows, now = Date.now()) {
-  const added = [];
+  const cutoff = now - AVG_WINDOW_MS;
+  const best = new Map();
   for (const row of rows ?? []) {
     const id = row?.route_id;
     if (id == null || tracker.seenCompletionIds.has(id)) continue;
-    tracker.seenCompletionIds.add(id);
-    const entry = {
-      routeId: id,
-      out: typeof row.out === 'number' ? row.out : 0,
-      at: typeof row.t === 'number' ? row.t : now,
-      rate: null,
-    };
-    tracker.completions.push(entry);
-    added.push(entry);
+    const at = parseTimestamp(row?.t);
+    if (at == null) continue; // 时间戳无法解析 → 丢弃
+    if (at < cutoff || at > now + FUTURE_TOLERANCE_MS) continue; // 窗口外 → 跳过
+    const out = typeof row.out === 'number' ? row.out : 0;
+    const existing = best.get(id);
+    if (!existing || out > existing.out) best.set(id, { routeId: id, out, at });
+  }
+  const added = [];
+  for (const entry of best.values()) {
+    tracker.seenCompletionIds.add(entry.routeId);
+    const record = { ...entry, rate: null };
+    tracker.completions.push(record);
+    added.push(record);
     if (tracker.completions.length > MAX_COMPLETIONS) tracker.completions.shift();
   }
   return added;
