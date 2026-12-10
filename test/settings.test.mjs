@@ -32,6 +32,37 @@ test('normalizeSettings 对损坏输入回退默认值', () => {
   assert.deepEqual(normalizeSettings('bad'), DEFAULT_SETTINGS);
 });
 
+test('旧版默认尺寸 380x168 迁移到 340x150', () => {
+  const migrated = normalizeSettings({
+    x: 100,
+    y: 120,
+    width: 380,
+    height: 168,
+    opacity: 0.9,
+    alwaysOnTop: true,
+    clickThrough: false,
+    windowHidden: false,
+  });
+  assert.equal(migrated.width, 340);
+  assert.equal(migrated.height, 150);
+  assert.equal(migrated.x, 100);
+  assert.equal(migrated.y, 120);
+  assert.equal(migrated.defaultsVersion, 2);
+});
+
+test('手动改过尺寸的老配置保持原样', () => {
+  const kept = normalizeSettings({ width: 420, height: 200 });
+  assert.equal(kept.width, 420);
+  assert.equal(kept.height, 200);
+  assert.equal(kept.defaultsVersion, 2);
+});
+
+test('已带版本号的 380x168 视为用户自己的尺寸，不迁移', () => {
+  const kept = normalizeSettings({ defaultsVersion: 2, width: 380, height: 168 });
+  assert.equal(kept.width, 380);
+  assert.equal(kept.height, 168);
+});
+
 test('loadSettings 文件不存在时回退默认值', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'magpie-hud-settings-'));
   const settings = loadSettings(path.join(dir, 'missing.json'));
@@ -57,23 +88,23 @@ test('saveSettings 原子写入后可读回', () => {
 
 test('可见性判断要求任一边重叠至少 40px', () => {
   const displays = [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }];
-  assert.equal(isVisibleOnAnyDisplay({ x: 100, y: 100, width: 380, height: 168 }, displays), true);
-  assert.equal(isVisibleOnAnyDisplay({ x: 1915, y: 100, width: 380, height: 168 }, displays), false);
-  assert.equal(isVisibleOnAnyDisplay({ x: 5000, y: 5000, width: 380, height: 168 }, displays), false);
+  assert.equal(isVisibleOnAnyDisplay({ x: 100, y: 100, width: 340, height: 150 }, displays), true);
+  assert.equal(isVisibleOnAnyDisplay({ x: 1915, y: 100, width: 340, height: 150 }, displays), false);
+  assert.equal(isVisibleOnAnyDisplay({ x: 5000, y: 5000, width: 340, height: 150 }, displays), false);
 });
 
 test('位置不可见时拉回主屏中心', () => {
   const primary = { workArea: { x: 0, y: 0, width: 1920, height: 1080 } };
   const displays = [primary];
-  const bounds = resolveStartBounds({ x: 9000, y: 9000, width: 380, height: 168 }, displays, primary);
-  assert.equal(bounds.x, Math.round((1920 - 380) / 2));
-  assert.equal(bounds.y, Math.round((1080 - 168) / 2));
-  assert.equal(bounds.width, 380);
-  assert.equal(bounds.height, 168);
+  const bounds = resolveStartBounds({ x: 9000, y: 9000, width: 340, height: 150 }, displays, primary);
+  assert.equal(bounds.x, Math.round((1920 - 340) / 2));
+  assert.equal(bounds.y, Math.round((1080 - 150) / 2));
+  assert.equal(bounds.width, 340);
+  assert.equal(bounds.height, 150);
 });
 
 test('上次位置仍可见时沿用', () => {
   const primary = { workArea: { x: 0, y: 0, width: 1920, height: 1080 } };
-  const bounds = resolveStartBounds({ x: 100, y: 120, width: 380, height: 168 }, [primary], primary);
-  assert.deepEqual(bounds, { x: 100, y: 120, width: 380, height: 168 });
+  const bounds = resolveStartBounds({ x: 100, y: 120, width: 340, height: 150 }, [primary], primary);
+  assert.deepEqual(bounds, { x: 100, y: 120, width: 340, height: 150 });
 });

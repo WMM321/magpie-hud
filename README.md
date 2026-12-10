@@ -1,6 +1,6 @@
 # magpie-hud
 
-Magpie 模型网关的 Windows 桌面悬浮窗仪表盘：一屏显示实时输出速率、今日消耗、缓存命中率与当前并发。只读网关，不写任何 Magpie 配置。
+Magpie 模型网关的 Windows 桌面悬浮窗仪表盘：只读网关的四个接口（trace、requests、usage、concurrency），一屏显示实时输出速率、今日消耗、缓存命中率与当前并发；不改 Magpie 的 provider、路由、额度或任何网关配置，应用自身只写 `%APPDATA%\magpie-hud`。
 
 ## 目录
 
@@ -48,7 +48,11 @@ npm 源使用 `https://registry.npmmirror.com/`，`npm config get cache` 应为 
 npm start
 ```
 
-`launch.mjs` 会把 `ELECTRON_CACHE` 指到 `E:\DevCaches\electron-cache` 再启动 Electron。窗口默认 380×168、无边框、透明、置顶、跳过任务栏。
+`launch.mjs` 会把 `ELECTRON_CACHE` 指到 `E:\DevCaches\electron-cache` 再启动 Electron。窗口默认 340×150（最小 320×120）、无边框、透明、置顶、跳过任务栏。
+
+旧版（380×168）配置在首次升级时自动迁移到 340×150；手动改过尺寸的配置保持原样（`settings.json` 里的 `defaultsVersion` 标记）。
+
+## 托盘与快捷键
 
 - 拖动：面板空白区。
 - 滚轮：背景不透明度 40%–100% 按 5% 步进，立即生效并持久化。
@@ -70,7 +74,7 @@ magpie plugin on  <仓库绝对路径>\plugin    # 恢复看护
 
 - 本地路径插件的 `add`/`rm`/`off`/`on`/`options` 只认**绝对路径**（`npm run install-plugin` 已代为解析），用包名 `magpie-hud-launcher` 或 `.\plugin` 都会报 `no plugin`；`magpie plugin list` 里显示为 `…\plugin  on`。
 - HUD 可执行文件优先级：`MAGPIE_HUD_EXE` 环境变量 → 插件选项 `exePath` → `%LOCALAPPDATA%\Programs\magpie-hud\Magpie HUD.exe` → `E:\DevCaches\magpie-hud-dist\win-unpacked\Magpie HUD.exe`。都找不到只记一条日志，不影响 Magpie 启动。
-- 心跳：`%APPDATA%\magpie-hud\alive`，HUD 每 10 秒写一次；托盘「退出」写 `quitByUser:true`，本次插件加载期间不再拉起，宿主重启后的首次加载会重新检查。
+- 心跳：`%APPDATA%\magpie-hud\alive`，HUD 每 10 秒写一次；托盘「退出」写 `quitByUser:true`，本次插件加载期间不再拉起；宿主重启后会按心跳时间与本次加载时刻重新判断，所以托盘退出只在本次宿主生命周期内生效。
 - 停用插件只停止看护，**不会结束已在运行的 HUD**（HUD 由系统 shell 拉起，不在 Magpie 插件宿主的作业里）；窗口仍由托盘菜单「退出」关闭。
 
 ## 构建
@@ -100,10 +104,13 @@ npm run verify               # UI 自检：固定假快照渲染后断言 DOM �
 
 只读以下四个接口（地址优先级 `MAGPIE_ADDR` → `MAGPIE_GATEWAY` → `http://127.0.0.1:3425`，有 `MAGPIE_KEY` 时带 Bearer 鉴权）：
 
-- `GET /v1/magpie/trace?after=<seq>`：增量路由流，每 500ms。
-- `GET /v1/magpie/concurrency`：并发状态，每 1s。
-- `GET /v1/magpie/usage?period=today|7d`：用量汇总，每 15s。
-- `GET /v1/magpie/usage/requests?period=today&limit=50`：请求明细回补，每 10s。
+| 接口 | 频率 | 喂给的指标 |
+| --- | --- | --- |
+| `GET /v1/magpie/trace?after=<seq>` | 500ms | 实时速率（`estTok`/`contentAt` 差分）、进行中路由、完成路由的真实 `out`/`ms`/`ttft` |
+| `GET /v1/magpie/usage/requests?period=today&limit=50` | 10s | 近 5 分钟平均的回补行（按 `route_id` 去重） |
+| `GET /v1/magpie/usage?period=today` | 15s | 今日 Token、今日费用 `cost`、`unpriced` 次数、今日缓存命中率、小时桶 |
+| `GET /v1/magpie/usage?period=7d` | 15s | 7 日缓存命中率（UI 放在 tooltip） |
+| `GET /v1/magpie/concurrency` | 1s | 运行中（`requests`）与等待（`waiting`） |
 
 同一接口同一时刻只保留一个在飞请求，重叠调用复用在飞 Promise；失败自动重试一次。
 
@@ -119,11 +126,20 @@ npm run verify               # UI 自检：固定假快照渲染后断言 DOM �
 - **并发**：运行中 = `requests`，等待 = `waiting`。
 - **失败处理**：任一接口失败保留上次数据并标记 stale；网关连续不可达 >10s 置 offline 并降频到每 5s，恢复后复位。
 
+## 已知取舍
+
+- **只有目录版产物**：`npm run build` 与 `npm run dist` 同为 `--dir` 目录版（`E:\DevCaches\magpie-hud-dist\win-unpacked\`），不做 NSIS 安装包。
+- **7 日缓存命中率只在 tooltip**：340×150 的空间留给实时速率、今日 Token/费用与今日命中率；未定价次数以角标呈现，不占主行。
+- **插件路径绑定当前 worktree**：`magpie plugin add` 记录的是绝对路径，worktree 移动或删除后需要重新 `npm run install-plugin`。
+- **托盘退出只在本次插件宿主生命周期内生效**：宿主重启后会按心跳重新判断并可能重新拉起。
+
 ## 故障排查
 
-- **网关离线 / 显示红点**：确认 Magpie 网关在监听（默认 `127.0.0.1:3425`）；检查 `MAGPIE_ADDR` 是否被插件宿主注入了 `0.0.0.0:` 前缀（会自动归一为 `127.0.0.1`）。
+- **网关离线**：窗口显示离线标记并降频到每 5s 重试；确认 Magpie 网关在监听（默认 `127.0.0.1:3425`），检查 `MAGPIE_ADDR` 是否被插件宿主注入了 `0.0.0.0:` 前缀（会自动归一为 `127.0.0.1`）。
 - **穿透后找不到窗口**：托盘菜单是唯一入口；右键托盘图标关闭「鼠标穿透」，或选「显示」。
 - **窗口跑到屏幕外**：重启后会自动检测并拉回主屏中心；也可删除 `%APPDATA%\magpie-hud\settings.json` 重置。
 - **退出后又被拉起**：M2 启动器会读取 `%APPDATA%\magpie-hud\alive` 的 `quitByUser`；用户从托盘「退出」会写 `true`。
 - **electron-builder 卡在下载 electron zip**：不要直接调 electron-builder，用 `npm run build`（`scripts/build.mjs` 固定 `--config.electronDist` 为已安装的 `node_modules/electron/dist`、缓存指向 E 盘、关闭签名）。
+- **构建报 `EPERM: ... unlink '...\Magpie HUD.exe'`**：正在运行的 HUD 锁住了产物；先从托盘退出（或 `magpie plugin off <绝对路径>\plugin` 并结束 HUD）再构建。
+- **`magpie plugin` 报 `no plugin`**：本地路径插件的 `rm`/`off`/`on`/`options` 只认绝对路径；用 `npm run uninstall-plugin` 或在命令里写完整路径。
 - **卸载**：退出应用后删除 `%APPDATA%\magpie-hud` 与仓库目录；依赖缓存可删 `E:\DevCaches\electron-cache`、`E:\DevCaches\electron-builder-cache`。

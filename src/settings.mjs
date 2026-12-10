@@ -4,15 +4,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const DEFAULT_SETTINGS = {
+  defaultsVersion: 2,
   x: null,
   y: null,
-  width: 380,
-  height: 168,
+  width: 340,
+  height: 150,
   opacity: 0.9,
   alwaysOnTop: true,
   clickThrough: false,
   windowHidden: false,
 };
+
+export const DEFAULTS_VERSION = 2;
+// v1 默认尺寸；老配置恰好等于它时视为没手动改过，升级到 v2 默认。
+const LEGACY_DEFAULT_SIZE = { width: 380, height: 168 };
 
 const MIN_WIDTH = 320;
 const MIN_HEIGHT = 120;
@@ -32,17 +37,24 @@ function clamp(value, min, max) {
 /** 合并默认值并做类型/范围校验。 */
 export function normalizeSettings(raw) {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_SETTINGS };
+  let source = raw;
+  if (typeof raw.defaultsVersion !== 'number') {
+    if (raw.width === LEGACY_DEFAULT_SIZE.width && raw.height === LEGACY_DEFAULT_SIZE.height) {
+      source = { ...raw, width: DEFAULT_SETTINGS.width, height: DEFAULT_SETTINGS.height };
+    }
+  }
   const num = (value, fallback) =>
     typeof value === 'number' && Number.isFinite(value) ? value : fallback;
   return {
-    x: typeof raw.x === 'number' && Number.isFinite(raw.x) ? raw.x : null,
-    y: typeof raw.y === 'number' && Number.isFinite(raw.y) ? raw.y : null,
-    width: clamp(num(raw.width, DEFAULT_SETTINGS.width), MIN_WIDTH, 4000),
-    height: clamp(num(raw.height, DEFAULT_SETTINGS.height), MIN_HEIGHT, 4000),
-    opacity: clampOpacity(num(raw.opacity, DEFAULT_SETTINGS.opacity)),
-    alwaysOnTop: raw.alwaysOnTop !== false,
-    clickThrough: raw.clickThrough === true,
-    windowHidden: raw.windowHidden === true,
+    defaultsVersion: DEFAULTS_VERSION,
+    x: typeof source.x === 'number' && Number.isFinite(source.x) ? source.x : null,
+    y: typeof source.y === 'number' && Number.isFinite(source.y) ? source.y : null,
+    width: clamp(num(source.width, DEFAULT_SETTINGS.width), MIN_WIDTH, 4000),
+    height: clamp(num(source.height, DEFAULT_SETTINGS.height), MIN_HEIGHT, 4000),
+    opacity: clampOpacity(num(source.opacity, DEFAULT_SETTINGS.opacity)),
+    alwaysOnTop: source.alwaysOnTop !== false,
+    clickThrough: source.clickThrough === true,
+    windowHidden: source.windowHidden === true,
   };
 }
 
