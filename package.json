@@ -1,0 +1,33 @@
+{
+  "name": "magpie-hud",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Magpie 模型网关的 Windows 桌面悬浮窗仪表盘",
+  "main": "src/main.mjs",
+  "scripts": {
+    "start": "node src/launch.mjs",
+    "verify": "node src/selftest-ui.mjs",
+    "build": "node scripts/build.mjs",
+    "dist": "node scripts/build.mjs",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.magpie.hud",
+    "productName": "Magpie HUD",
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        "dir"
+      ]
+    }
+  }
+}

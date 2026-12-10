@@ -1,5 +1,110 @@
 # magpie-hud
 
-Magpie 模型网关的 Windows 桌面悬浮窗仪表盘（开发中）。
+Magpie 模型网关的 Windows 桌面悬浮窗仪表盘：一屏显示实时输出速率、今日消耗、缓存命中率与当前并发。只读网关，不写任何 Magpie 配置。
 
-计划与里程碑见 Orca item 16。
+## 目录
+
+```
+src/
+  gateway.mjs       网关地址解析与四类只读请求（超时、串行去重、重试一次）
+  trace.mjs         trace 增量合并（pid/seq 重建、按 id 覆盖、ids 裁剪）
+  rates.mjs         实时速率采样、完成速率、5 分钟环形缓冲、时间戳解析
+  metrics.mjs       快照汇总（Token/费用/缓存命中率/并发）
+  collect.mjs       轮询编排（500ms/1s/15s/10s）、stale 与离线降频
+  cli.mjs           --selftest：内置假网关跑一轮并输出 JSON 快照
+  main.mjs          Electron 主进程：窗口、托盘、IPC、心跳、设置
+  preload.cjs       contextBridge 白名单（沙箱 preload 必须是 CommonJS）
+  renderer/         渲染页（原生 JS，无框架）
+  format.mjs        展示格式化纯函数
+  settings.mjs      设置默认值/校验/原子写入/位置回拉
+  heartbeat.mjs     %APPDATA%\magpie-hud\alive 心跳
+  selftest-ui.mjs   UI 自检入口（npm run verify）
+  launch.mjs        启动器（固定 Electron 缓存到 E 盘）
+assets/icon.png     32×32 托盘图标
+test/               node:test 单测与本地 JSON 夹具
+```
+
+## 安装
+
+磁盘约束：所有依赖与 Electron 二进制必须落在 E 盘（C 盘空间紧张）。
+
+```powershell
+# 1. 在 E 盘仓库根安装依赖（node_modules 落在 E 盘）
+cd E:\DevProjects\magpie-hud
+$env:ELECTRON_CACHE = 'E:\DevCaches\electron-cache'
+$env:ELECTRON_MIRROR = 'https://registry.npmmirror.com/-/binary/electron/'
+npm install
+
+# 2. 在 C 盘工作区用 junction 指向 E 盘的 node_modules
+cmd /c mklink /J "C:\path\to\worktree\node_modules" "E:\DevProjects\magpie-hud\node_modules"
+```
+
+npm 源使用 `https://registry.npmmirror.com/`，`npm config get cache` 应为 `E:\npm-cache`。
+
+## 运行
+
+```powershell
+npm start
+```
+
+`launch.mjs` 会把 `ELECTRON_CACHE` 指到 `E:\DevCaches\electron-cache` 再启动 Electron。窗口默认 380×168、无边框、透明、置顶、跳过任务栏。
+
+- 拖动：面板空白区。
+- 滚轮：背景不透明度 40%–100% 按 5% 步进，立即生效并持久化。
+- 托盘菜单：显示/隐藏、鼠标穿透、置顶、透明度重置、退出。
+- 关闭窗口 = 隐藏到托盘；真正退出用托盘菜单「退出」。
+
+## 构建
+
+```powershell
+npm run build   # electron-builder --win --dir，产物在 dist\
+npm run dist    # 生成安装包
+```
+
+electron-builder 缓存位于 `E:\DevCaches\electron-builder-cache`（`%LOCALAPPDATA%\electron-builder` 已 junction 过去）。
+
+## 自检
+
+```powershell
+node --test                  # 纯函数与集成单测
+node src/cli.mjs --selftest  # 数据层假网关快照，退出码 0
+npm run verify               # UI 自检：固定假快照渲染后断言 DOM 文本
+```
+
+`npm run verify` 以 `MAGPIE_HUD_SELFTEST=1` 启动隐藏窗口，注入固定快照并断言页面里出现 `29`、`36.7`、`141.7M`、`$6.89`、`3 次未定价`、`81.3%`、`运行中 2`、`等待 1`。失败时退出码非 0。
+
+`MAGPIE_HUD_START_CHECK=1 npm start` 会在窗口就绪后打印 `WINDOW_READY` 并 2 秒后优雅退出，用于冒烟验证。
+
+截图（给 Owner 看尺寸与信息密度）：`MAGPIE_HUD_SHOT=E:\DevCaches\Temp\hud.png npm start`，真实采集器跑起来、拿到首批快照后再等 1.5s 抓图并退出 0；`MAGPIE_HUD_START_CHECK_MS` 可调冒烟存活时长。
+
+## 数据来源
+
+只读以下四个接口（地址优先级 `MAGPIE_ADDR` → `MAGPIE_GATEWAY` → `http://127.0.0.1:3425`，有 `MAGPIE_KEY` 时带 Bearer 鉴权）：
+
+- `GET /v1/magpie/trace?after=<seq>`：增量路由流，每 500ms。
+- `GET /v1/magpie/concurrency`：并发状态，每 1s。
+- `GET /v1/magpie/usage?period=today|7d`：用量汇总，每 15s。
+- `GET /v1/magpie/usage/requests?period=today&limit=50`：请求明细回补，每 10s。
+
+同一接口同一时刻只保留一个在飞请求，重叠调用复用在飞 Promise；失败自动重试一次。
+
+## 指标口径
+
+- **实时速率**：每条进行中路由取最近 3 秒采样，速率 = ΔestTok / ΔcontentAt（tok/s），所有进行中路由求和；采样间隔 >5s 视为无效。UI 标注「估算」。
+- **estTok 是估算值**：其绝对值与真实 `out` 最大约 -62% 偏差，**不可**直接当作已输出 token 数展示或累加；只有相邻采样差分可用于实时速率。
+- **完成速率**：`out / ((ms - ttft) / 1000)`；`ms - ttft <= 0` 不参与，不用 `out/ms` 替代。
+- **近 5 分钟平均**：完成路由（真实 out + 完成时间戳）与 requests 回补行按 `route_id` 去重后进环形缓冲，窗口内 out 总和 / 300 秒。回补行时间戳支持 ISO 8601（含时区）、毫秒、秒；无法解析或窗口外的行直接丢弃，不用 `now` 兜底。
+- **今日 Token**：`input + output + cache_read + cache_write`。
+- **今日费用**：网关 `cost`（USD）。`unpriced > 0` 时单独显示「N 次未定价」；`credits` 不是 USD，不混算。
+- **缓存命中率**：`cache_read / (input + cache_read + cache_write - cache_unknown)`；分母 ≤ 0 显示「—」。
+- **并发**：运行中 = `requests`，等待 = `waiting`。
+- **失败处理**：任一接口失败保留上次数据并标记 stale；网关连续不可达 >10s 置 offline 并降频到每 5s，恢复后复位。
+
+## 故障排查
+
+- **网关离线 / 显示红点**：确认 Magpie 网关在监听（默认 `127.0.0.1:3425`）；检查 `MAGPIE_ADDR` 是否被插件宿主注入了 `0.0.0.0:` 前缀（会自动归一为 `127.0.0.1`）。
+- **穿透后找不到窗口**：托盘菜单是唯一入口；右键托盘图标关闭「鼠标穿透」，或选「显示」。
+- **窗口跑到屏幕外**：重启后会自动检测并拉回主屏中心；也可删除 `%APPDATA%\magpie-hud\settings.json` 重置。
+- **退出后又被拉起**：M2 启动器会读取 `%APPDATA%\magpie-hud\alive` 的 `quitByUser`；用户从托盘「退出」会写 `true`。
+- **electron-builder 卡在下载 electron zip**：不要直接调 electron-builder，用 `npm run build`（`scripts/build.mjs` 固定 `--config.electronDist` 为已安装的 `node_modules/electron/dist`、缓存指向 E 盘、关闭签名）。
+- **卸载**：退出应用后删除 `%APPDATA%\magpie-hud` 与仓库目录；依赖缓存可删 `E:\DevCaches\electron-cache`、`E:\DevCaches\electron-builder-cache`。
