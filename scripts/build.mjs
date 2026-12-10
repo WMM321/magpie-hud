@@ -22,6 +22,17 @@ for (const dir of [electronCache, builderCache, outputDir]) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
+// 清理上一次的产物，避免覆盖时 asar 完整性资源编辑失败导致构建不可复现。
+const unpackedDir = path.join(outputDir, 'win-unpacked');
+try {
+  const resolved = path.resolve(unpackedDir);
+  if (resolved.startsWith(path.resolve(outputDir) + path.sep)) {
+    fs.rmSync(resolved, { recursive: true, force: true });
+  }
+} catch (err) {
+  console.error(`清理旧产物失败（继续构建）: ${err.message}`);
+}
+
 if (!fs.existsSync(path.join(electronDist, 'electron.exe'))) {
   console.error(`找不到 Electron dist: ${electronDist}`);
   process.exit(1);
