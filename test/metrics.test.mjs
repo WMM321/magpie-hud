@@ -1,0 +1,90 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { cacheHitRate, todayTokens, buildSnapshot } from '../src/metrics.mjs';
+import { createTraceState, mergeTrace } from '../src/trace.mjs';
+import { createRateTracker } from '../src/rates.mjs';
+
+const dir = path.dirname(fileURLToPath(import.meta.url));
+const fixture = (name) => JSON.parse(readFileSync(path.join(dir, 'fixtures', name), 'utf8'));
+
+test('缓存命中率公式', () => {
+  assert.equal(
+    cacheHitRate({ input: 100, cache_read: 50, cache_write: 10, cache_unknown: 0 }),
+    50 / 160,
+  );
+});
+
+test('缓存命中率分母为 0 返回 null', () => {
+  assert.equal(
+    cacheHitRate({ input: 0, cache_read: 0, cache_write: 0, cache_unknown: 0 }),
+    null,
+  );
+});
+
+test('缓存命中率分母为负返回 null', () => {
+  assert.equal(
+    cacheHitRate({ input: 0, cache_read: 10, cache_write: 0, cache_unknown: 50 }),
+    null,
+  );
+});
+
+test('usage 为空时缓存命中率为 null', () => {
+  assert.equal(cacheHitRate(null), null);
+});
+
+test('今日 Token 加总四项', () => {
+  assert.equal(todayTokens({ input: 1, output: 2, cache_read: 3, cache_write: 4 }), 10);
+  assert.equal(todayTokens(null), 0);
+});
+
+test('buildSnapshot 字段齐全且口径正确', () => {
+  const traceState = mergeTrace(createTraceState(), fixture('trace-initial.json'));
+  const snapshot = buildSnapshot({
+    traceState,
+    tracker: createRateTracker(),
+    usageToday: { input: 1, output: 2, cache_read: 3, cache_write: 4, cost: 0.5, unpriced: 1 },
+    usage7d: { input: 1, output: 1, cache_read: 1, cache_write: 0, cache_unknown: 0 },
+    concurrency: { requests: 3, waiting: 2 },
+    online: true,
+    stale: false,
+    lastError: null,
+    now: 2000,
+  });
+  assert.equal(snapshot.ts, 2000);
+  assert.equal(snapshot.online, true);
+  assert.equal(snapshot.stale, false);
+  assert.equal(snapshot.lastError, null);
+  assert.equal(snapshot.today.tokens, 10);
+  assert.equal(snapshot.today.cost, 0.5);
+  assert.equal(snapshot.today.unpriced, 1);
+  assert.equal(snapshot.today.cacheHit, 3 / 8);
+  assert.equal(snapshot.cache7d, 1 / 2);
+  assert.deepEqual(snapshot.concurrency, { running: 3, waiting: 2 });
+  assert.equal(snapshot.trace.active, 2);
+  assert.equal(snapshot.trace.total, 3);
+  assert.equal(typeof snapshot.realtime.total, 'number');
+  assert.equal(snapshot.realtime.estimated, true);
+  assert.equal(typeof snapshot.avg5m, 'number');
+});
+
+test('usage 为空时快照仍可用', () => {
+  const snapshot = buildSnapshot({
+    traceState: createTraceState(),
+    tracker: createRateTracker(),
+    usageToday: null,
+    usage7d: null,
+    concurrency: null,
+    online: false,
+    stale: true,
+    lastError: { message: 'down', at: 1 },
+    now: 1,
+  });
+  assert.equal(snapshot.today.tokens, 0);
+  assert.equal(snapshot.today.cost, 0);
+  assert.equal(snapshot.today.cacheHit, null);
+  assert.equal(snapshot.cache7d, null);
+  assert.deepEqual(snapshot.concurrency, { running: 0, waiting: 0 });
+});
