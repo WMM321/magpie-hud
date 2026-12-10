@@ -37,6 +37,10 @@ export function renderSnapshot(snapshot) {
   }
 
   realtimeEl.textContent = formatRate(snapshot.realtime);
+  // 有进行中路由但没有一条算出速率时，显示「—」而不是 0，避免被误读成真的停转。
+  if (snapshot.running > 0 && snapshot.realtimeSampled === 0) {
+    realtimeEl.textContent = '—';
+  }
   avg5mEl.textContent = formatRate1(snapshot.avg5m);
   tokensEl.textContent = formatTokens(snapshot.tokensToday);
   costEl.textContent = formatUsd(snapshot.costToday);

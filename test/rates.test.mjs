@@ -11,6 +11,8 @@ import {
   avg5m,
   pruneCompletions,
   parseTimestamp,
+  genMsOf,
+  isRated,
 } from '../src/rates.mjs';
 
 test('采样不足两个时无速率', () => {
@@ -31,6 +33,33 @@ test('两个采样计算实时速率', () => {
   addSample(tracker, { id: 'a', estTok: 100, contentAt: 1000 }, 1000);
   addSample(tracker, { id: 'a', estTok: 250, contentAt: 1500 }, 1500);
   assert.equal(routeRate(tracker, 'a', 1500), 300);
+});
+
+test('contentAt 重复时不新增采样，实时速率不断流', () => {
+  const tracker = createRateTracker();
+  addSample(tracker, { id: 'a', estTok: 100, contentAt: 1000 }, 1000);
+  addSample(tracker, { id: 'a', estTok: 150, contentAt: 1500 }, 1500);
+  addSample(tracker, { id: 'a', estTok: 150, contentAt: 1500 }, 1600);
+  assert.equal(tracker.samples.get('a').length, 2);
+  assert.equal(routeRate(tracker, 'a', 1600), 100);
+});
+
+test('contentAt 相同但 estTok 变化时替换上一条', () => {
+  const tracker = createRateTracker();
+  addSample(tracker, { id: 'a', estTok: 100, contentAt: 1000 }, 1000);
+  addSample(tracker, { id: 'a', estTok: 150, contentAt: 1500 }, 1500);
+  addSample(tracker, { id: 'a', estTok: 200, contentAt: 1500 }, 1600);
+  const samples = tracker.samples.get('a');
+  assert.equal(samples.length, 2);
+  assert.equal(samples[1].estTok, 200);
+  assert.equal(routeRate(tracker, 'a', 1600), 200);
+});
+
+test('estTok 回退时速率为 0 而不是负数', () => {
+  const tracker = createRateTracker();
+  addSample(tracker, { id: 'a', estTok: 300, contentAt: 1000 }, 1000);
+  addSample(tracker, { id: 'a', estTok: 120, contentAt: 1500 }, 1500);
+  assert.equal(routeRate(tracker, 'a', 1500), 0);
 });
 
 test('采样间隔超过 5s 丢弃历史', () => {
@@ -61,6 +90,28 @@ test('采样过期后速率为 null', () => {
 
 test('完成速率 = out / (ms - ttft)', () => {
   assert.equal(completionRate({ out: 900, ms: 4000, ttft: 1000 }), 300);
+});
+
+test('genMs 起点取最早的思考/首字字段（含思考段）', () => {
+  assert.equal(genMsOf({ ms: 5000, ttft_ms: 3000, first_reasoning_ms: 1000, first_text_ms: 4000 }), 4000);
+  assert.equal(genMsOf({ ms: 5000, ttft: 3000, firstReasoning: 1000, firstText: 4000 }), 4000);
+  assert.equal(genMsOf({ ms: 5000, ttft_ms: 3000 }), 2000);
+  assert.equal(genMsOf({ ms: 5000 }), null);
+  assert.equal(genMsOf({ ms: 5000, ttft_ms: 0, first_reasoning_ms: -5 }), null);
+});
+
+test('first_reasoning_ms 早于 ttft_ms 时用更早起点算完成速率', () => {
+  const rate = completionRate({ out: 900, ms: 5000, ttft_ms: 3000, first_reasoning_ms: 1000 });
+  assert.equal(rate, 225);
+});
+
+test('可评分边界：200ms 计入，199ms 与 3600s 不计入', () => {
+  assert.equal(isRated(10, 200), true);
+  assert.equal(isRated(10, 199), false);
+  assert.equal(isRated(10, 3_599_999), true);
+  assert.equal(isRated(10, 3_600_000), false);
+  assert.equal(isRated(0, 1000), false);
+  assert.equal(isRated(10, null), false);
 });
 
 test('ms - ttft <= 0 时完成速率不参与', () => {
@@ -188,22 +239,46 @@ test('同一 route_id 的重试行取 out 最大的成功行', () => {
       // 429 失败行 out=0（较新）
       { route_id: 'retry-1', out: 0, status: 429, t: new Date(now - 500).toISOString() },
       // 200 成功行 out=151（较旧）
-      { route_id: 'retry-1', out: 151, status: 200, t: new Date(now - 2000).toISOString() },
+      {
+        route_id: 'retry-1',
+        out: 151,
+        status: 200,
+        ms: 2200,
+        ttft_ms: 200,
+        t: new Date(now - 2000).toISOString(),
+      },
     ],
     now,
   );
   assert.equal(added.length, 1);
   assert.equal(added[0].out, 151);
   assert.equal(added[0].at, now - 2000);
+  assert.equal(added[0].genMs, 2000);
   assert.equal(tracker.completions.length, 1);
 });
 
-test('近 5 分钟平均 = 窗口内 out 总和 / 300', () => {
+test('近 5 分钟 = Σout / ΣgenMs 加权，空闲时间不计入', () => {
   const tracker = createRateTracker();
-  tracker.completions.push({ routeId: 'x', out: 600, at: 1000 });
-  tracker.completions.push({ routeId: 'y', out: 300, at: 200000 });
-  tracker.completions.push({ routeId: 'z', out: 900, at: 400000 });
-  assert.equal(avg5m(tracker, 450000), (300 + 900) / 300);
+  // 两条各 100 tok/s、生成窗口合计 1.5s；窗口内空闲 298.5s 不应拉低结果。
+  tracker.completions.push({ routeId: 'x', out: 100, at: 1000, genMs: 1000 });
+  tracker.completions.push({ routeId: 'y', out: 50, at: 2000, genMs: 500 });
+  assert.equal(avg5m(tracker, 10_000), 100);
+});
+
+test('近 5 分钟只统计 rated 行，无 rated 返回 null', () => {
+  const tracker = createRateTracker();
+  tracker.completions.push({ routeId: 'zero', out: 0, at: 1000, genMs: 1000 });
+  tracker.completions.push({ routeId: 'fast', out: 10, at: 2000, genMs: 199 });
+  tracker.completions.push({ routeId: 'slow', out: 10, at: 3000, genMs: 3_600_000 });
+  tracker.completions.push({ routeId: 'noStart', out: 10, at: 4000, genMs: null });
+  assert.equal(avg5m(tracker, 10_000), null);
+});
+
+test('近 5 分钟边界：genMs=200 计入，199 不计入', () => {
+  const tracker = createRateTracker();
+  tracker.completions.push({ routeId: 'rated', out: 10, at: 1000, genMs: 200 });
+  tracker.completions.push({ routeId: 'unrated', out: 999, at: 2000, genMs: 199 });
+  assert.equal(avg5m(tracker, 10_000), 50);
 });
 
 test('实时速率为所有进行中路由之和', () => {
@@ -214,6 +289,7 @@ test('实时速率为所有进行中路由之和', () => {
   addSample(tracker, { id: 'c', estTok: 150, contentAt: 1500 }, 1500);
   const result = realtimeRate(tracker, [{ id: 'a' }, { id: 'c' }], 1500);
   assert.equal(result.total, 400);
+  assert.equal(result.sampled, 2);
   assert.deepEqual(result.byRoute, { a: 200, c: 200 });
 });
 
@@ -224,4 +300,15 @@ test('pruneCompletions 丢弃窗口外条目', () => {
   pruneCompletions(tracker, 450000);
   assert.equal(tracker.completions.length, 1);
   assert.equal(tracker.completions[0].routeId, 'y');
+});
+
+test('pruneCompletions 同步重建 seenCompletionIds', () => {
+  const tracker = createRateTracker();
+  tracker.completions.push({ routeId: 'keep', out: 100, at: 400000, genMs: 1000 });
+  tracker.completions.push({ routeId: 'drop', out: 100, at: 1000, genMs: 1000 });
+  tracker.seenCompletionIds.add('keep');
+  tracker.seenCompletionIds.add('drop');
+  tracker.seenCompletionIds.add('leaked');
+  pruneCompletions(tracker, 450000);
+  assert.deepEqual([...tracker.seenCompletionIds], ['keep']);
 });

@@ -126,7 +126,8 @@ export class Collector {
 
   async pollRequests(now) {
     try {
-      const res = await fetchRequests(this.base, this.key, 'today', 50, 0);
+      // limit 提到 200：5 分钟内可能远超 50 条，50 会系统性低估生成速度。
+      const res = await fetchRequests(this.base, this.key, 'today', 200, 0);
       addRequestRows(this.tracker, res?.rows ?? [], now);
       pruneCompletions(this.tracker, now);
       this.markOk('requests', now);

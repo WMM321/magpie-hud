@@ -11,6 +11,9 @@ const SAMPLE_WINDOW_MS = 3000;
 const MAX_SAMPLE_GAP_MS = 5000;
 const AVG_WINDOW_MS = 300_000;
 const MAX_COMPLETIONS = 5000;
+/** 可评分的生成窗口：200ms ≤ genMs < 3600s。 */
+const MIN_GEN_MS = 200;
+const MAX_GEN_MS = 3_600_000;
 /** 允许的时钟超前容差：本机时钟慢于网关时，刚完成的行不至于被判为未来。 */
 const FUTURE_TOLERANCE_MS = 5000;
 
@@ -39,9 +42,40 @@ export function parseTimestamp(value) {
 export function createRateTracker() {
   return {
     samples: new Map(), // routeId -> [{ estTok, contentAt }]
-    completions: [], // [{ routeId, out, at, rate }] 环形缓冲
+    completions: [], // [{ routeId, out, at, genMs, rate }] 环形缓冲
     seenCompletionIds: new Set(), // 已并入完成缓冲的 route_id
   };
+}
+
+/**
+ * 生成窗口（毫秒）：ms − 首个正数起点。
+ * 起点取 ttft / firstReasoning / firstText 中最小的正数（requests 为 snake_case）。
+ * 这样含思考段的请求从思考首 token 起算，且不会把网络与排队算进去。
+ * 没有正数起点或 ms 非法时返回 null（该条 unrated）。
+ * @param {object} row
+ * @returns {number|null}
+ */
+export function genMsOf(row) {
+  if (!row || typeof row.ms !== 'number' || !Number.isFinite(row.ms) || row.ms <= 0) return null;
+  const starts = [
+    row.ttft_ms,
+    row.ttft,
+    row.first_reasoning_ms,
+    row.firstReasoning,
+    row.first_text_ms,
+    row.firstText,
+  ].filter((value) => typeof value === 'number' && Number.isFinite(value) && value > 0);
+  if (starts.length === 0) return null;
+  return row.ms - Math.min(...starts);
+}
+
+/**
+ * 是否可评分：200 ≤ genMs < 3600s 且 out > 0。
+ * @param {number} out
+ * @param {number|null} genMs
+ */
+export function isRated(out, genMs) {
+  return typeof out === 'number' && out > 0 && genMs != null && genMs >= MIN_GEN_MS && genMs < MAX_GEN_MS;
 }
 
 /**
@@ -58,6 +92,13 @@ export function addSample(tracker, route, now = Date.now()) {
   const cutoff = now - SAMPLE_WINDOW_MS;
   while (arr.length && arr[0].contentAt < cutoff) arr.shift();
   const last = arr[arr.length - 1];
+  // contentAt 未推进时不能新增采样，否则 dt=0 会让实时速率断流。
+  // estTok 变了就替换上一条（同一时刻的更新值），没变就忽略这次。
+  if (last && route.contentAt === last.contentAt) {
+    if (route.estTok !== last.estTok) last.estTok = route.estTok;
+    tracker.samples.set(route.id, arr);
+    return;
+  }
   if (last && route.contentAt - last.contentAt > MAX_SAMPLE_GAP_MS) {
     arr.length = 0; // 间隔异常大，旧采样无效
   }
@@ -80,7 +121,9 @@ export function routeRate(tracker, routeId, now = Date.now()) {
   const prev = arr[arr.length - 2];
   const dt = last.contentAt - prev.contentAt;
   if (dt <= 0 || dt > MAX_SAMPLE_GAP_MS) return null;
-  return (last.estTok - prev.estTok) / (dt / 1000);
+  const delta = last.estTok - prev.estTok;
+  if (delta <= 0) return 0; // 估算值回退时按 0 处理，绝不显示负数
+  return delta / (dt / 1000);
 }
 
 /**
@@ -88,19 +131,21 @@ export function routeRate(tracker, routeId, now = Date.now()) {
  * @param {object} tracker
  * @param {object[]} routes 进行中路由列表
  * @param {number} [now]
- * @returns {{ total: number, byRoute: Record<string, number> }}
+ * @returns {{ total: number, sampled: number, byRoute: Record<string, number> }}
  */
 export function realtimeRate(tracker, routes, now = Date.now()) {
   const byRoute = {};
   let total = 0;
+  let sampled = 0;
   for (const route of routes) {
     const rate = routeRate(tracker, route.id, now);
     if (rate != null) {
       byRoute[String(route.id)] = rate;
       total += rate;
+      sampled += 1;
     }
   }
-  return { total, byRoute };
+  return { total, sampled, byRoute };
 }
 
 /**
@@ -111,9 +156,9 @@ export function realtimeRate(tracker, routes, now = Date.now()) {
  */
 export function completionRate(route) {
   if (!route || typeof route.out !== 'number') return null;
-  const decodeMs = (route.ms ?? 0) - (route.ttft ?? 0);
-  if (decodeMs <= 0) return null;
-  return route.out / (decodeMs / 1000);
+  const genMs = genMsOf(route);
+  if (genMs == null || genMs <= 0) return null;
+  return route.out / (genMs / 1000);
 }
 
 /**
@@ -130,8 +175,9 @@ export function recordCompletion(tracker, route, now = Date.now()) {
   tracker.seenCompletionIds.add(route.id);
   const at = typeof route.contentAt === 'number' ? route.contentAt : now;
   const out = typeof route.out === 'number' ? route.out : 0;
+  const genMs = genMsOf(route);
   const rate = completionRate(route);
-  tracker.completions.push({ routeId: route.id, out, at, rate });
+  tracker.completions.push({ routeId: route.id, out, at, genMs, rate });
   if (tracker.completions.length > MAX_COMPLETIONS) tracker.completions.shift();
   return rate;
 }
@@ -158,7 +204,10 @@ export function addRequestRows(tracker, rows, now = Date.now()) {
     if (at < cutoff || at > now + FUTURE_TOLERANCE_MS) continue; // 窗口外 → 跳过
     const out = typeof row.out === 'number' ? row.out : 0;
     const existing = best.get(id);
-    if (!existing || out > existing.out) best.set(id, { routeId: id, out, at });
+    // 同一 route_id 的重试行取 out 最大的那条，并保留它自己的生成窗口。
+    if (!existing || out > existing.out) {
+      best.set(id, { routeId: id, out, at, genMs: genMsOf(row) });
+    }
   }
   const added = [];
   for (const entry of best.values()) {
@@ -172,22 +221,30 @@ export function addRequestRows(tracker, rows, now = Date.now()) {
 }
 
 /**
- * 近 5 分钟平均输出速率 = 窗口内 out 总和 / 300 秒。
+ * 近 5 分钟生成速度 = Σrated_out ÷ Σrated_genMs × 1000（加权，不逐请求平均）。
+ * 只统计可评分行：out > 0 且 200 ≤ genMs < 3600s；空闲与首字等待不进分母。
+ * 无 rated 行返回 null（UI 显示「—」），不返回 0。
  * @param {object} tracker
  * @param {number} [now]
- * @returns {number}
+ * @returns {number|null}
  */
 export function avg5m(tracker, now = Date.now()) {
   const cutoff = now - AVG_WINDOW_MS;
-  let sum = 0;
+  let outSum = 0;
+  let genSum = 0;
   for (const entry of tracker.completions) {
-    if (entry.at >= cutoff) sum += entry.out;
+    if (entry.at < cutoff) continue;
+    if (!isRated(entry.out, entry.genMs)) continue;
+    outSum += entry.out;
+    genSum += entry.genMs;
   }
-  return sum / (AVG_WINDOW_MS / 1000);
+  if (genSum <= 0) return null;
+  return (outSum / genSum) * 1000;
 }
 
-/** 丢弃窗口外的完成条目，控制长期运行内存。 */
+/** 丢弃窗口外的完成条目，并同步重建 seenCompletionIds，避免长期运行内存增长。 */
 export function pruneCompletions(tracker, now = Date.now()) {
   const cutoff = now - AVG_WINDOW_MS;
   tracker.completions = tracker.completions.filter((entry) => entry.at >= cutoff);
+  tracker.seenCompletionIds = new Set(tracker.completions.map((entry) => entry.routeId));
 }

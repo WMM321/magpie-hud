@@ -107,7 +107,7 @@ npm run verify               # UI 自检：固定假快照渲染后断言 DOM �
 | 接口 | 频率 | 喂给的指标 |
 | --- | --- | --- |
 | `GET /v1/magpie/trace?after=<seq>` | 500ms | 实时速率（`estTok`/`contentAt` 差分）、进行中路由、完成路由的真实 `out`/`ms`/`ttft` |
-| `GET /v1/magpie/usage/requests?period=today&limit=50` | 10s | 近 5 分钟平均的回补行（按 `route_id` 去重） |
+| `GET /v1/magpie/usage/requests?period=today&limit=200` | 10s | 近 5 分钟生成速度的回补行（按 `route_id` 去重，取 out 最大的重试行） |
 | `GET /v1/magpie/usage?period=today` | 15s | 今日 Token、今日费用 `cost`、`unpriced` 次数、今日缓存命中率、小时桶 |
 | `GET /v1/magpie/usage?period=7d` | 15s | 7 日缓存命中率（UI 放在 tooltip） |
 | `GET /v1/magpie/concurrency` | 1s | 运行中（`requests`）与等待（`waiting`） |
@@ -118,8 +118,9 @@ npm run verify               # UI 自检：固定假快照渲染后断言 DOM �
 
 - **实时速率**：每条进行中路由取最近 3 秒采样，速率 = ΔestTok / ΔcontentAt（tok/s），所有进行中路由求和；采样间隔 >5s 视为无效。UI 标注「估算」。
 - **estTok 是估算值**：其绝对值与真实 `out` 最大约 -62% 偏差，**不可**直接当作已输出 token 数展示或累加；只有相邻采样差分可用于实时速率。
-- **完成速率**：`out / ((ms - ttft) / 1000)`；`ms - ttft <= 0` 不参与，不用 `out/ms` 替代。
-- **近 5 分钟平均**：完成路由（真实 out + 完成时间戳）与 requests 回补行按 `route_id` 去重后进环形缓冲，窗口内 out 总和 / 300 秒。回补行时间戳支持 ISO 8601（含时区）、毫秒、秒；无法解析或窗口外的行直接丢弃，不用 `now` 兜底。
+- **生成窗口 `genMs`**：`ms - start`，起点取 `ttft` / `firstReasoning` / `firstText`（requests 为 `ttft_ms` / `first_reasoning_ms` / `first_text_ms`）中最小的正数。含思考段时从思考首 token 起算，不把网络与排队算进去；没有正数起点按 unrated 处理，不用 0 兜底。
+- **完成速率**：`out / (genMs / 1000)`；仅 `out > 0` 且 `200 ≤ genMs < 3600s` 可评分（rated），否则不参与，不用 `out/ms` 替代。
+- **近 5 分钟**：**生成速度**，`Σrated_out ÷ Σrated_genMs × 1000`（加权，绝不逐请求算术平均）。只统计窗口内可评分行；首字等待、工具等待与空闲时间都不进分母。没有 rated 行返回 `null`，UI 显示「—」，不是墙钟吞吐（旧口径 `Σout / 300s` 会把空闲算进分母，实测低 5.7 倍）。完成路由（真实 out + 完成时刻）与 requests 回补行按 `route_id` 去重后进环形缓冲。回补行时间戳支持 ISO 8601（含时区）、毫秒、秒；无法解析或窗口外的行直接丢弃，不用 `now` 兜底。
 - **今日 Token**：`input + output + cache_read + cache_write`。
 - **今日费用**：网关 `cost`（USD）。`unpriced > 0` 时单独显示「N 次未定价」；`credits` 不是 USD，不混算。
 - **缓存命中率**：`cache_read / (input + cache_read + cache_write - cache_unknown)`；分母 ≤ 0 显示「—」。

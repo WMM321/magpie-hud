@@ -67,7 +67,10 @@ test('tick 汇总四类接口生成快照', async () => {
       assert.equal(snap.trace.pid, 7);
       assert.equal(snap.trace.total, 3);
       assert.equal(snap.trace.active, 2);
-      assert.equal(snap.avg5m, (800 + 300) / 300);
+      // 生成口径：(800 + 300) / ((3000-100) + (1500-400)) * 1000
+      // 路由 b 的 firstReasoning=100 早于 ttft=1000，按更早起点算；
+      // 请求行 e 的 ttft_ms=400。空闲时间不进分母。
+      assert.equal(snap.avg5m, ((800 + 300) / 4000) * 1000);
     },
   );
 });

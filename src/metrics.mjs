@@ -23,10 +23,10 @@ export function cacheHitRate(usage) {
 /**
  * 今日 Token = input + output + cache_read + cache_write。
  * @param {object|null} usage
- * @returns {number}
+ * @returns {number|null} usage 缺失时返回 null（不当作 0）
  */
 export function todayTokens(usage) {
-  if (!usage) return 0;
+  if (!usage) return null;
   return (
     (usage.input ?? 0) +
     (usage.output ?? 0) +
@@ -67,11 +67,16 @@ export function buildSnapshot({
     online,
     stale,
     lastError,
-    realtime: { total: realtime.total, byRoute: realtime.byRoute, estimated: true },
+    realtime: {
+      total: realtime.total,
+      sampled: realtime.sampled,
+      byRoute: realtime.byRoute,
+      estimated: true,
+    },
     avg5m: avg5m(tracker, now),
     today: {
       tokens: todayTokens(usageToday),
-      cost: usageToday?.cost ?? 0,
+      cost: typeof usageToday?.cost === 'number' ? usageToday.cost : null,
       unpriced: usageToday?.unpriced ?? 0,
       cacheHit: cacheHitRate(usageToday),
     },

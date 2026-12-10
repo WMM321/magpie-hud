@@ -37,7 +37,37 @@ test('usage 为空时缓存命中率为 null', () => {
 
 test('今日 Token 加总四项', () => {
   assert.equal(todayTokens({ input: 1, output: 2, cache_read: 3, cache_write: 4 }), 10);
-  assert.equal(todayTokens(null), 0);
+  assert.equal(todayTokens(null), null);
+});
+
+test('cost 与 tokens 缺失时返回 null 而不是 0', () => {
+  const snapshot = buildSnapshot({
+    traceState: createTraceState(),
+    tracker: createRateTracker(),
+    usageToday: { input: 1, output: 2, cache_read: 3, cache_write: 4 },
+    usage7d: null,
+    concurrency: null,
+    online: true,
+    stale: false,
+    lastError: null,
+    now: 1,
+  });
+  assert.equal(snapshot.today.cost, null);
+  assert.equal(snapshot.today.tokens, 10);
+
+  const empty = buildSnapshot({
+    traceState: createTraceState(),
+    tracker: createRateTracker(),
+    usageToday: null,
+    usage7d: null,
+    concurrency: null,
+    online: true,
+    stale: false,
+    lastError: null,
+    now: 1,
+  });
+  assert.equal(empty.today.cost, null);
+  assert.equal(empty.today.tokens, null);
 });
 
 test('buildSnapshot 字段齐全且口径正确', () => {
@@ -67,7 +97,8 @@ test('buildSnapshot 字段齐全且口径正确', () => {
   assert.equal(snapshot.trace.total, 3);
   assert.equal(typeof snapshot.realtime.total, 'number');
   assert.equal(snapshot.realtime.estimated, true);
-  assert.equal(typeof snapshot.avg5m, 'number');
+  assert.equal(snapshot.realtime.sampled, 0);
+  assert.equal(snapshot.avg5m, null);
 });
 
 test('usage 为空时快照仍可用', () => {
@@ -82,8 +113,8 @@ test('usage 为空时快照仍可用', () => {
     lastError: { message: 'down', at: 1 },
     now: 1,
   });
-  assert.equal(snapshot.today.tokens, 0);
-  assert.equal(snapshot.today.cost, 0);
+  assert.equal(snapshot.today.tokens, null);
+  assert.equal(snapshot.today.cost, null);
   assert.equal(snapshot.today.cacheHit, null);
   assert.equal(snapshot.cache7d, null);
   assert.deepEqual(snapshot.concurrency, { running: 0, waiting: 0 });
