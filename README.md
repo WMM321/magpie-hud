@@ -57,11 +57,11 @@ npm start
 ## 构建
 
 ```powershell
-npm run build   # electron-builder --win --dir，产物在 dist\
-npm run dist    # 生成安装包
+npm run build   # 离线目录构建（scripts/build.mjs），产物在 E:\DevCaches\magpie-hud-dist\win-unpacked\
+npm run dist    # 同 build（当前只出目录版，未做安装包）
 ```
 
-electron-builder 缓存位于 `E:\DevCaches\electron-builder-cache`（`%LOCALAPPDATA%\electron-builder` 已 junction 过去）。
+electron-builder 缓存位于 `E:\DevCaches\electron-builder-cache`（`%LOCALAPPDATA%\electron-builder` 已 junction 过去），Electron 缓存位于 `E:\DevCaches\electron-cache`。
 
 ## 自检
 
