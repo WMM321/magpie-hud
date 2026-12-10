@@ -9,8 +9,8 @@
     "verify": "node src/selftest-ui.mjs",
     "build": "node scripts/build.mjs",
     "dist": "node scripts/build.mjs",
-    "install-plugin": "magpie plugin add ./plugin",
-    "uninstall-plugin": "magpie plugin rm ./plugin",
+    "install-plugin": "node scripts/plugin-cli.mjs add",
+    "uninstall-plugin": "node scripts/plugin-cli.mjs rm",
     "test": "node --test"
   },
   "devDependencies": {

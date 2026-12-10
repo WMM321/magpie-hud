@@ -62,12 +62,13 @@ npm start
 在仓库根执行：
 
 ```powershell
-npm run install-plugin                   # magpie plugin add ./plugin
-npm run uninstall-plugin                 # magpie plugin rm ./plugin
-magpie plugin off magpie-hud-launcher    # 临时停用看护
-magpie plugin on magpie-hud-launcher     # 恢复看护
+npm run install-plugin                   # 安装：magpie plugin add <仓库绝对路径>\plugin
+npm run uninstall-plugin                 # 卸载：magpie plugin rm <仓库绝对路径>\plugin
+magpie plugin off <仓库绝对路径>\plugin    # 临时停用看护
+magpie plugin on  <仓库绝对路径>\plugin    # 恢复看护
 ```
 
+- 本地路径插件的 `add`/`rm`/`off`/`on`/`options` 只认**绝对路径**（`npm run install-plugin` 已代为解析），用包名 `magpie-hud-launcher` 或 `.\plugin` 都会报 `no plugin`；`magpie plugin list` 里显示为 `…\plugin  on`。
 - HUD 可执行文件优先级：`MAGPIE_HUD_EXE` 环境变量 → 插件选项 `exePath` → `%LOCALAPPDATA%\Programs\magpie-hud\Magpie HUD.exe` → `E:\DevCaches\magpie-hud-dist\win-unpacked\Magpie HUD.exe`。都找不到只记一条日志，不影响 Magpie 启动。
 - 心跳：`%APPDATA%\magpie-hud\alive`，HUD 每 10 秒写一次；托盘「退出」写 `quitByUser:true`，本次插件加载期间不再拉起，宿主重启后的首次加载会重新检查。
 - 停用插件只停止看护，**不会结束已在运行的 HUD**（HUD 由系统 shell 拉起，不在 Magpie 插件宿主的作业里）；窗口仍由托盘菜单「退出」关闭。
