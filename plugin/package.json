@@ -1,0 +1,16 @@
+{
+  "name": "magpie-hud-launcher",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./index.mjs",
+  "description": "随 Magpie 插件宿主启动并看护 magpie-hud 悬浮窗",
+  "magpie": {
+    "options": {
+      "enabled": true,
+      "exePath": "",
+      "respawnSeconds": 30,
+      "staleSeconds": 90
+    }
+  }
+}

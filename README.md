@@ -20,6 +20,7 @@ src/
   heartbeat.mjs     %APPDATA%\magpie-hud\alive 心跳
   selftest-ui.mjs   UI 自检入口（npm run verify）
   launch.mjs        启动器（固定 Electron 缓存到 E 盘）
+plugin/             Magpie 启动器插件（magpie-hud-launcher，看护 HUD）
 assets/icon.png     32×32 托盘图标
 test/               node:test 单测与本地 JSON 夹具
 ```
@@ -53,6 +54,23 @@ npm start
 - 滚轮：背景不透明度 40%–100% 按 5% 步进，立即生效并持久化。
 - 托盘菜单：显示/隐藏、鼠标穿透、置顶、透明度重置、退出。
 - 关闭窗口 = 隐藏到托盘；真正退出用托盘菜单「退出」。
+
+## 随 Magpie 自动启动
+
+`plugin/` 是 Magpie 本地路径插件 `magpie-hud-launcher`：插件宿主启动时检查 HUD 心跳，不在就以 detached 方式拉起（HUD 独立于宿主存活），之后每 30 秒复查；靠心跳保证幂等，宿主重启不会重复拉起。
+
+在仓库根执行：
+
+```powershell
+npm run install-plugin                   # magpie plugin add ./plugin
+npm run uninstall-plugin                 # magpie plugin rm ./plugin
+magpie plugin off magpie-hud-launcher    # 临时停用看护
+magpie plugin on magpie-hud-launcher     # 恢复看护
+```
+
+- HUD 可执行文件优先级：`MAGPIE_HUD_EXE` 环境变量 → 插件选项 `exePath` → `%LOCALAPPDATA%\Programs\magpie-hud\Magpie HUD.exe` → `E:\DevCaches\magpie-hud-dist\win-unpacked\Magpie HUD.exe`。都找不到只记一条日志，不影响 Magpie 启动。
+- 心跳：`%APPDATA%\magpie-hud\alive`，HUD 每 10 秒写一次；托盘「退出」写 `quitByUser:true`，本次插件加载期间不再拉起，宿主重启后的首次加载会重新检查。
+- 停用插件只停止看护，**不会结束已在运行的 HUD**（HUD 由系统 shell 拉起，不在 Magpie 插件宿主的作业里）；窗口仍由托盘菜单「退出」关闭。
 
 ## 构建
 
