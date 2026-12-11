@@ -35,7 +35,7 @@ magpie plugin add .\plugin
 | `exePath` | `""` | HUD exe 路径，空则按优先级查找 |
 | `respawnSeconds` | `30` | 心跳复查间隔 |
 | `staleSeconds` | `90` | 心跳过期阈值 |
-| `controlPort` | `3497` | 页面与控制服务端口（仅绑定 127.0.0.1） |
+| `controlPort` | `3500` | 页面与控制服务端口（仅绑定 127.0.0.1） |
 | `opacity` / `alwaysOnTop` / `clickThrough` | `0.9` / `true` / `false` | HUD 初值 |
 | `width` / `height` | `340` / `150` | HUD 初值 |
 

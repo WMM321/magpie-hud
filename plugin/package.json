@@ -10,7 +10,7 @@
       "exePath": "",
       "respawnSeconds": 30,
       "staleSeconds": 90,
-      "controlPort": 3497,
+      "controlPort": 3500,
       "opacity": 0.9,
       "alwaysOnTop": true,
       "clickThrough": false,
@@ -27,7 +27,7 @@
       "icon": "icon.png",
       "keepAlive": true,
       "service": {
-        "port": 3497,
+        "port": 3500,
         "option": "controlPort"
       }
     },

@@ -33,7 +33,7 @@ plugin/             Magpie 页面 + 工具插件（magpie-hud-plugin：看护、
   index.mjs         插件工厂：起采集器、页面服务与看护
   watchdog.mjs      心跳幂等拉起与 30s 复查
   hud.mjs           心跳/设置/控制文件读写，启停与配置
-  service.mjs       127.0.0.1:3497 的页面服务（状态、操作、配置 API）
+  service.mjs       127.0.0.1:3500 的页面服务（状态、操作、配置 API）
   tools.mjs         hud_status / hud_start / hud_stop / hud_restart / hud_config
   lib/              数据层纯函数副本（gateway/trace/rates/metrics/collect/settings）
 scripts/            构建、插件安装与数据层同步脚本
@@ -104,7 +104,7 @@ Magpie 侧栏「插件 → Magpie HUD」，或 `magpie web` 后打开 `?view=plu
 - 实时读数：实时速率、近 5 分钟生成速度、今日 Token、今日费用（含未定价次数）、今日/7 日缓存命中率、运行中/等待。
 - 运行时配置：透明度、置顶、鼠标穿透、宽高、保存并应用、位置重置；写入 `%APPDATA%\magpie-hud\settings.json`，运行中的 HUD 会立即应用并在重启后保留。
 
-页面通过插件自己的本地服务 `127.0.0.1:3497` 提供 UI 与 API：桌面窗口直接访问；`magpie web` 下由 Magpie 反代到 `_magpie/service/`。服务只绑定回环、校验 Host、拒绝跨站 POST，且只读网关四个接口。
+页面通过插件自己的本地服务 `127.0.0.1:3500` 提供 UI 与 API：桌面窗口直接访问；`magpie web` 下由 Magpie 反代到 `_magpie/service/`。服务只绑定回环、校验 Host、拒绝跨站 POST，且只读网关四个接口。
 
 ### 工具
 
@@ -143,7 +143,7 @@ magpie tool magpie-hud-plugin_hud_config --width 340 --height 150 --opacity 0.8
 | `exePath` | `""` | HUD exe 路径，空则按优先级查找 |
 | `respawnSeconds` | `30` | 复查间隔 |
 | `staleSeconds` | `90` | 心跳过期阈值 |
-| `controlPort` | `3497` | 页面服务端口 |
+| `controlPort` | `3500` | 页面服务端口 |
 | `opacity` / `alwaysOnTop` / `clickThrough` | `0.9` / `true` / `false` | HUD 初值 |
 | `width` / `height` | `340` / `150` | HUD 初值 |
 
@@ -217,7 +217,7 @@ npm run verify               # UI 自检：固定假快照渲染后断言 DOM �
 - **electron-builder 卡在下载 electron zip**：不要直接调 electron-builder，用 `npm run build`（`scripts/build.mjs` 固定 `--config.electronDist` 为已安装的 `node_modules/electron/dist`、缓存可由环境变量覆盖、关闭签名）。
 - **构建报 `EPERM: ... unlink '...\Magpie HUD.exe'`**：正在运行的 HUD 锁住了产物；先从托盘退出（或 `magpie plugin off <绝对路径>\plugin` 并结束 HUD）再构建。
 - **`magpie plugin` 报 `no plugin`**：本地路径插件的 `rm`/`off`/`on`/`options` 只认绝对路径；用 `npm run uninstall-plugin` 或在命令里写完整路径。
-- **插件页一直显示「正在连接 Magpie HUD…」**：确认插件宿主起在 `127.0.0.1:3497`（`netstat -ano | findstr :3497`），旧宿主占用端口时重启 Magpie 或结束该 `magpie-bun` 进程；页面脚本在 `magpie web` 下由 Magpie 内联并按 CSP 哈希放行，改完 `page.js` 要重新 `npm run install-plugin`。
+- **插件页一直显示「正在连接 Magpie HUD…」**：确认插件宿主起在 `127.0.0.1:3500`（`netstat -ano | findstr :3500`），旧宿主占用端口时重启 Magpie 或结束该 `magpie-bun` 进程；页面脚本在 `magpie web` 下由 Magpie 内联并按 CSP 哈希放行，改完 `page.js` 要重新 `npm run install-plugin`。
 - **插件页能开但数据全是「—」/`Failed to fetch`**：多为旧宿主仍在跑旧代码，重新 `magpie plugin off/on` 或重启 Magpie；`magpie web` 下还需要服务返回 `Access-Control-Allow-Origin: null`（见 `plugin/service.mjs`）。
 - **`hud_start` 报找不到 exe**：按上面的优先级设置 `MAGPIE_HUD_EXE` 或插件 `exePath`，或先 `npm run build` 生成目录版。
 - **卸载与回滚**：`npm run uninstall-plugin` 会从 Magpie 移除插件并删除稳定副本；HUD 本身与 `%APPDATA%\magpie-hud` 不受影响，需要时从托盘「退出」并删除该目录。
