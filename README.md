@@ -27,13 +27,13 @@ src/
   settings.mjs      设置默认值/校验/原子写入/位置回拉
   heartbeat.mjs     %APPDATA%\magpie-hud\alive 心跳
   selftest-ui.mjs   UI 自检入口（npm run verify）
-  launch.mjs        启动器（固定 Electron 缓存到 E 盘）
+  launch.mjs        启动器（Electron 缓存等环境变量可选）
   control.mjs       HUD 控制文件（control.json）的解析与序号判定
-plugin/             Magpie 页面 + 工具插件（magpie-hud：看护、控制面、实时读数）
+plugin/             Magpie 页面 + 工具插件（magpie-hud-plugin：看护、控制面、实时读数）
   index.mjs         插件工厂：起采集器、页面服务与看护
   watchdog.mjs      心跳幂等拉起与 30s 复查
   hud.mjs           心跳/设置/控制文件读写，启停与配置
-  service.mjs       127.0.0.1:3477 的页面服务（状态、操作、配置 API）
+  service.mjs       127.0.0.1:3497 的页面服务（状态、操作、配置 API）
   tools.mjs         hud_status / hud_start / hud_stop / hud_restart / hud_config
   lib/              数据层纯函数副本（gateway/trace/rates/metrics/collect/settings）
 scripts/            构建、插件安装与数据层同步脚本
@@ -43,20 +43,19 @@ test/               node:test 单测与本地 JSON 夹具
 
 ## 安装
 
-磁盘约束：所有依赖与 Electron 二进制必须落在 E 盘（C 盘空间紧张）。
+要求 Node.js ≥ 20 与 npm。在仓库根执行：
 
 ```powershell
-# 1. 在 E 盘仓库根安装依赖（node_modules 落在 E 盘）
-cd E:\DevProjects\magpie-hud
-$env:ELECTRON_CACHE = 'E:\DevCaches\electron-cache'
-$env:ELECTRON_MIRROR = 'https://registry.npmmirror.com/-/binary/electron/'
 npm install
-
-# 2. 在 C 盘工作区用 junction 指向 E 盘的 node_modules
-cmd /c mklink /J "C:\path\to\worktree\node_modules" "E:\DevProjects\magpie-hud\node_modules"
 ```
 
-npm 源使用 `https://registry.npmmirror.com/`，`npm config get cache` 应为 `E:\npm-cache`。
+Electron 下载慢时可选国内镜像与自定义缓存目录（默认走 npm 与系统临时目录，不写死任何盘符）：
+
+```powershell
+$env:ELECTRON_MIRROR = 'https://registry.npmmirror.com/-/binary/electron/'
+$env:ELECTRON_CACHE = 'D:\caches\electron'
+npm install
+```
 
 ## 运行
 
@@ -64,7 +63,7 @@ npm 源使用 `https://registry.npmmirror.com/`，`npm config get cache` 应为 
 npm start
 ```
 
-`launch.mjs` 会把 `ELECTRON_CACHE` 指到 `E:\DevCaches\electron-cache` 再启动 Electron。窗口默认 340×150（最小 320×120）、无边框、透明、置顶、跳过任务栏。
+`launch.mjs` 会透传 `ELECTRON_CACHE`（设置了才生效）再启动 Electron。窗口默认 340×150（最小 320×120）、无边框、透明、置顶、跳过任务栏。
 
 旧版（380×168）配置在首次升级时自动迁移到 340×150；手动改过尺寸的配置保持原样（`settings.json` 里的 `defaultsVersion` 标记）。
 
@@ -84,14 +83,14 @@ npm start
 在仓库根执行：
 
 ```powershell
-npm run install-plugin    # 同步 plugin/lib → 复制到 E:\DevCaches\magpie-hud-plugin → 注册稳定副本
+npm run install-plugin    # 同步 plugin/lib → 复制到 %LOCALAPPDATA%\magpie-hud\plugin → 注册稳定副本
 npm run uninstall-plugin  # 从 Magpie 卸载并移除稳定副本
-magpie plugin off E:\DevCaches\magpie-hud-plugin   # 临时停用（只停止看护与页面服务）
-magpie plugin on  E:\DevCaches\magpie-hud-plugin   # 恢复
-magpie plugin list                                 # 应显示 E:\DevCaches\magpie-hud-plugin  on
+magpie plugin off <插件稳定目录的绝对路径>   # 临时停用（只停止看护与页面服务）
+magpie plugin on  <插件稳定目录的绝对路径>   # 恢复
+magpie plugin list                          # 应显示插件稳定目录  on
 ```
 
-- 插件安装到稳定目录 `E:\DevCaches\magpie-hud-plugin`（可用 `MAGPIE_HUD_PLUGIN_DIR` 覆盖），**不注册 worktree 路径**；worktree 移动或删除不影响已装插件。
+- 插件安装到稳定目录 `%LOCALAPPDATA%\magpie-hud\plugin`（可用 `MAGPIE_HUD_PLUGIN_DIR` 覆盖），**不注册 worktree 路径**；worktree 移动或删除不影响已装插件。
 - 本地路径插件的 `rm`/`off`/`on`/`options` 只认**绝对路径**（`add` 可用相对路径）；用包名或 `.\plugin` 会报 `no plugin`。
 - 改了 `src/` 数据层后执行 `npm run sync-plugin` 把纯函数副本同步到 `plugin/lib/`，否则插件页仍用旧逻辑；`npm test` 会检查两者是否一致。
 - 回滚：`npm run uninstall-plugin` 后重新运行旧版本的 `npm run install-plugin`；插件不修改 Magpie 的 providers/groups/keys，回滚只涉及插件注册与 `%APPDATA%\magpie-hud`。
@@ -105,7 +104,7 @@ Magpie 侧栏「插件 → Magpie HUD」，或 `magpie web` 后打开 `?view=plu
 - 实时读数：实时速率、近 5 分钟生成速度、今日 Token、今日费用（含未定价次数）、今日/7 日缓存命中率、运行中/等待。
 - 运行时配置：透明度、置顶、鼠标穿透、宽高、保存并应用、位置重置；写入 `%APPDATA%\magpie-hud\settings.json`，运行中的 HUD 会立即应用并在重启后保留。
 
-页面通过插件自己的本地服务 `127.0.0.1:3477` 提供 UI 与 API：桌面窗口直接访问；`magpie web` 下由 Magpie 反代到 `_magpie/service/`。服务只绑定回环、校验 Host、拒绝跨站 POST，且只读网关四个接口。
+页面通过插件自己的本地服务 `127.0.0.1:3497` 提供 UI 与 API：桌面窗口直接访问；`magpie web` 下由 Magpie 反代到 `_magpie/service/`。服务只绑定回环、校验 Host、拒绝跨站 POST，且只读网关四个接口。
 
 ### 工具
 
@@ -132,11 +131,11 @@ magpie tool magpie-hud-plugin_hud_config --width 340 --height 150 --opacity 0.8
 - `process.kill(pid, 0)` 判定存活，`EPERM` 也算存活。
 - 托盘「退出」写 `quitByUser:true`；本次插件加载期间不再拉起。宿主重启后会按心跳时间与本次加载时刻重新判断，所以托盘退出只在本次宿主生命周期内生效。
 - 停用插件只停止看护与页面服务，**不会结束已在运行的 HUD**；窗口仍由托盘菜单「退出」关闭。
-- HUD 可执行文件优先级：`MAGPIE_HUD_EXE` → 插件选项 `exePath` → `%LOCALAPPDATA%\Programs\magpie-hud\Magpie HUD.exe` → `E:\DevCaches\magpie-hud-dist\win-unpacked\Magpie HUD.exe`。都找不到只记一条日志，不影响 Magpie 启动。
+- HUD 可执行文件优先级：`MAGPIE_HUD_EXE` → 插件选项 `exePath` → `%LOCALAPPDATA%\Programs\magpie-hud\Magpie HUD.exe`。都找不到只记一条日志，不影响 Magpie 启动。
 
 ### 插件选项
 
-`magpie plugin options E:\DevCaches\magpie-hud-plugin --json`（或在 Magpie 插件页）可设：
+`magpie plugin options <插件稳定目录的绝对路径> --json`（或在 Magpie 插件页）可设：
 
 | 选项 | 默认 | 说明 |
 | --- | --- | --- |
@@ -144,7 +143,7 @@ magpie tool magpie-hud-plugin_hud_config --width 340 --height 150 --opacity 0.8
 | `exePath` | `""` | HUD exe 路径，空则按优先级查找 |
 | `respawnSeconds` | `30` | 复查间隔 |
 | `staleSeconds` | `90` | 心跳过期阈值 |
-| `controlPort` | `3477` | 页面服务端口 |
+| `controlPort` | `3497` | 页面服务端口 |
 | `opacity` / `alwaysOnTop` / `clickThrough` | `0.9` / `true` / `false` | HUD 初值 |
 | `width` / `height` | `340` / `150` | HUD 初值 |
 
@@ -153,11 +152,11 @@ magpie tool magpie-hud-plugin_hud_config --width 340 --height 150 --opacity 0.8
 ## 构建
 
 ```powershell
-npm run build   # 离线目录构建（scripts/build.mjs），产物在 E:\DevCaches\magpie-hud-dist\win-unpacked\
+npm run build   # 离线目录构建（scripts/build.mjs），产物在 %TEMP%\magpie-hud-dist\win-unpacked\（可用 MAGPIE_HUD_OUTPUT 覆盖）
 npm run dist    # 同 build（当前只出目录版，未做安装包）
 ```
 
-electron-builder 缓存位于 `E:\DevCaches\electron-builder-cache`（`%LOCALAPPDATA%\electron-builder` 已 junction 过去），Electron 缓存位于 `E:\DevCaches\electron-cache`。
+electron-builder 缓存默认在系统临时目录，可用 `ELECTRON_BUILDER_CACHE` 覆盖；Electron 缓存用 `ELECTRON_CACHE` 覆盖。
 
 ## 自检
 
@@ -171,7 +170,7 @@ npm run verify               # UI 自检：固定假快照渲染后断言 DOM �
 
 `MAGPIE_HUD_START_CHECK=1 npm start` 会在窗口就绪后打印 `WINDOW_READY` 并 2 秒后优雅退出，用于冒烟验证。
 
-截图（给 Owner 看尺寸与信息密度）：`MAGPIE_HUD_SHOT=E:\DevCaches\Temp\hud.png npm start`，真实采集器跑起来、拿到首批快照后再等 1.5s 抓图并退出 0；`MAGPIE_HUD_START_CHECK_MS` 可调冒烟存活时长。
+截图：`MAGPIE_HUD_SHOT=<输出路径> npm start`，真实采集器跑起来、拿到首批快照后再等 1.5s 抓图并退出 0；`MAGPIE_HUD_START_CHECK_MS` 可调冒烟存活时长。
 
 ## 数据来源
 
@@ -202,9 +201,9 @@ npm run verify               # UI 自检：固定假快照渲染后断言 DOM �
 
 ## 已知取舍
 
-- **只有目录版产物**：`npm run build` 与 `npm run dist` 同为 `--dir` 目录版（`E:\DevCaches\magpie-hud-dist\win-unpacked\`），不做 NSIS 安装包。
+- **只有目录版产物**：`npm run build` 与 `npm run dist` 同为 `--dir` 目录版（默认在 `%TEMP%\magpie-hud-dist\win-unpacked\`），不做 NSIS 安装包。
 - **7 日缓存命中率只在 tooltip**：340×150 的空间留给实时速率、今日 Token/费用与今日命中率；未定价次数以角标呈现，不占主行。
-- **插件安装在稳定副本**：`npm run install-plugin` 把 `plugin/` 复制到 `E:\DevCaches\magpie-hud-plugin` 再注册，worktree 可移动；代价是改完插件要重新执行安装脚本。
+- **插件安装在稳定副本**：`npm run install-plugin` 把 `plugin/` 复制到 `%LOCALAPPDATA%\magpie-hud\plugin` 再注册，worktree 可移动；代价是改完插件要重新执行安装脚本。
 - **托盘退出只在本次插件宿主生命周期内生效**：宿主重启后会按心跳重新判断并可能重新拉起。
 - **停止是协作式的**：`hud_stop` 只能写控制文件让 HUD 自己退出；进程无响应时需要用户从托盘退出或手动结束，插件不做 `taskkill /F`。
 - **插件页服务固定在本机回环**：`magpie web` 由 Magpie 反代；不开放局域网访问。
@@ -215,14 +214,14 @@ npm run verify               # UI 自检：固定假快照渲染后断言 DOM �
 - **穿透后找不到窗口**：托盘菜单是唯一入口；右键托盘图标关闭「鼠标穿透」，或选「显示」。
 - **窗口跑到屏幕外**：重启后会自动检测并拉回主屏中心；也可删除 `%APPDATA%\magpie-hud\settings.json` 重置。
 - **退出后又被拉起**：M2 启动器会读取 `%APPDATA%\magpie-hud\alive` 的 `quitByUser`；用户从托盘「退出」会写 `true`。
-- **electron-builder 卡在下载 electron zip**：不要直接调 electron-builder，用 `npm run build`（`scripts/build.mjs` 固定 `--config.electronDist` 为已安装的 `node_modules/electron/dist`、缓存指向 E 盘、关闭签名）。
+- **electron-builder 卡在下载 electron zip**：不要直接调 electron-builder，用 `npm run build`（`scripts/build.mjs` 固定 `--config.electronDist` 为已安装的 `node_modules/electron/dist`、缓存可由环境变量覆盖、关闭签名）。
 - **构建报 `EPERM: ... unlink '...\Magpie HUD.exe'`**：正在运行的 HUD 锁住了产物；先从托盘退出（或 `magpie plugin off <绝对路径>\plugin` 并结束 HUD）再构建。
 - **`magpie plugin` 报 `no plugin`**：本地路径插件的 `rm`/`off`/`on`/`options` 只认绝对路径；用 `npm run uninstall-plugin` 或在命令里写完整路径。
-- **插件页一直显示「正在连接 Magpie HUD…」**：确认插件宿主起在 `127.0.0.1:3477`（`netstat -ano | findstr :3477`），旧宿主占用端口时重启 Magpie 或结束该 `magpie-bun` 进程；页面脚本在 `magpie web` 下由 Magpie 内联并按 CSP 哈希放行，改完 `page.js` 要重新 `npm run install-plugin`。
+- **插件页一直显示「正在连接 Magpie HUD…」**：确认插件宿主起在 `127.0.0.1:3497`（`netstat -ano | findstr :3497`），旧宿主占用端口时重启 Magpie 或结束该 `magpie-bun` 进程；页面脚本在 `magpie web` 下由 Magpie 内联并按 CSP 哈希放行，改完 `page.js` 要重新 `npm run install-plugin`。
 - **插件页能开但数据全是「—」/`Failed to fetch`**：多为旧宿主仍在跑旧代码，重新 `magpie plugin off/on` 或重启 Magpie；`magpie web` 下还需要服务返回 `Access-Control-Allow-Origin: null`（见 `plugin/service.mjs`）。
 - **`hud_start` 报找不到 exe**：按上面的优先级设置 `MAGPIE_HUD_EXE` 或插件 `exePath`，或先 `npm run build` 生成目录版。
 - **卸载与回滚**：`npm run uninstall-plugin` 会从 Magpie 移除插件并删除稳定副本；HUD 本身与 `%APPDATA%\magpie-hud` 不受影响，需要时从托盘「退出」并删除该目录。
-- **卸载**：退出应用后删除 `%APPDATA%\magpie-hud` 与仓库目录；依赖缓存可删 `E:\DevCaches\electron-cache`、`E:\DevCaches\electron-builder-cache`。
+- **卸载**：退出应用后删除 `%APPDATA%\magpie-hud` 与仓库目录；如设置过 `ELECTRON_CACHE` / `ELECTRON_BUILDER_CACHE`，对应缓存目录可一并删除。
 
 ## 许可证
 

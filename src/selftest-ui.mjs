@@ -21,7 +21,7 @@ const child = spawn(electronPath, ['.'], {
   env: {
     ...process.env,
     MAGPIE_HUD_SELFTEST: '1',
-    ELECTRON_CACHE: process.env.ELECTRON_CACHE ?? 'E:\\DevCaches\\electron-cache',
+    ELECTRON_CACHE: process.env.ELECTRON_CACHE,
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });

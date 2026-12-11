@@ -65,7 +65,7 @@ export function startWatchdog({ options = {}, log = defaultLog, onDispose } = {}
     if (!exe) {
       if (!missingLogged) {
         missingLogged = true;
-        log('未找到 HUD 可执行文件（已查 MAGPIE_HUD_EXE、exePath、%LOCALAPPDATA%\\Programs\\magpie-hud、E 盘构建产物），暂不拉起');
+        log('未找到 HUD 可执行文件（已查 MAGPIE_HUD_EXE、exePath、%LOCALAPPDATA%\\Programs\\magpie-hud），暂不拉起');
       }
       return;
     }

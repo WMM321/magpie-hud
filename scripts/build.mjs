@@ -3,6 +3,7 @@
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -14,10 +15,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const electronDist = path.dirname(require('electron'));
 /** 直接用 node 调 electron-builder 的 JS 入口，避免 Windows 下 spawn .cmd 的 EINVAL。 */
 const builderBin = path.join(root, 'node_modules', 'electron-builder', 'cli.js');
-const outputDir = process.env.MAGPIE_HUD_OUTPUT ?? 'E:\\DevCaches\\magpie-hud-dist';
+const outputDir = process.env.MAGPIE_HUD_OUTPUT ?? path.join(os.tmpdir(), 'magpie-hud-dist');
 
-const electronCache = process.env.ELECTRON_CACHE ?? 'E:\\DevCaches\\electron-cache';
-const builderCache = process.env.ELECTRON_BUILDER_CACHE ?? 'E:\\DevCaches\\electron-builder-cache';
+const electronCache = process.env.ELECTRON_CACHE ?? path.join(os.tmpdir(), 'magpie-hud-electron-cache');
+const builderCache = process.env.ELECTRON_BUILDER_CACHE ?? path.join(os.tmpdir(), 'magpie-hud-builder-cache');
 for (const dir of [electronCache, builderCache, outputDir]) {
   fs.mkdirSync(dir, { recursive: true });
 }

@@ -189,7 +189,7 @@ export function createHud({
     if (!exe) {
       return {
         started: false,
-        error: '未找到 HUD 可执行文件（MAGPIE_HUD_EXE / exePath / %LOCALAPPDATA%\\Programs\\magpie-hud / E 盘构建产物）',
+        error: '未找到 HUD 可执行文件（已查 MAGPIE_HUD_EXE、exePath、%LOCALAPPDATA%\\Programs\\magpie-hud）',
         status: current,
       };
     }

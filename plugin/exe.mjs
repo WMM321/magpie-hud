@@ -3,10 +3,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const FALLBACK_EXE = 'E:\\DevCaches\\magpie-hud-dist\\win-unpacked\\Magpie HUD.exe';
+export const FALLBACK_EXE = '';
 
 /**
- * 按 MAGPIE_HUD_EXE → exePath → %LOCALAPPDATA%\Programs\magpie-hud → 构建产物 的顺序取第一个存在的路径。
+ * 按 MAGPIE_HUD_EXE → exePath → %LOCALAPPDATA%\Programs\magpie-hud → fallback 的顺序取第一个存在的路径。
  * @param {{env?: Record<string, string | undefined>, optionExe?: string, localAppData?: string, fallback?: string, exists?: (file: string) => boolean}} [input]
  * @returns {{exe: string | null, source: string}}
  */

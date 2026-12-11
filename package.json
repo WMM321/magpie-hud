@@ -32,5 +32,14 @@
         "dir"
       ]
     }
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WMM321/magpie-hud.git"
+  },
+  "homepage": "https://github.com/WMM321/magpie-hud",
+  "bugs": {
+    "url": "https://github.com/WMM321/magpie-hud/issues"
+  },
+  "author": "WMM321"
 }

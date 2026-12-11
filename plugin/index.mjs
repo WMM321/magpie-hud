@@ -14,7 +14,7 @@ import { createHudTools } from './tools.mjs';
 import { startWatchdog } from './watchdog.mjs';
 
 const TAG = '[magpie-hud]';
-export const DEFAULT_CONTROL_PORT = 3477;
+export const DEFAULT_CONTROL_PORT = 3497;
 
 /** @type {{service: ReturnType<typeof createService>, collector: Collector, tools: object} | null} */
 let active = null;

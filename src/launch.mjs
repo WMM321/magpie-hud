@@ -1,10 +1,8 @@
-// 启动器：把 Electron 缓存固定到 E 盘，再以当前目录启动 Electron。
+// 启动器：以当前目录启动 Electron。
+// 如需自定义 Electron 下载缓存或镜像，在外部设置 ELECTRON_CACHE / ELECTRON_MIRROR。
 
 import { spawn } from 'node:child_process';
 import electronPath from 'electron';
-
-process.env.ELECTRON_CACHE ??= 'E:\\DevCaches\\electron-cache';
-process.env.ELECTRON_MIRROR ??= 'https://registry.npmmirror.com/-/binary/electron/';
 
 const child = spawn(electronPath, ['.', ...process.argv.slice(2)], {
   stdio: 'inherit',

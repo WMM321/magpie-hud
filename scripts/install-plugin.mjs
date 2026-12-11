@@ -1,16 +1,17 @@
 // 把插件安装到稳定目录并注册到 Magpie（不绑定 worktree，worktree 消失也不影响）。
 // 用法: node scripts/install-plugin.mjs [--remove]
-//   MAGPIE_HUD_PLUGIN_DIR 可覆盖目标目录，默认 E:\DevCaches\magpie-hud-plugin
+//   MAGPIE_HUD_PLUGIN_DIR 可覆盖目标目录，默认 %LOCALAPPDATA%\magpie-hud\plugin
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { syncPluginLib } from './sync-plugin-lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.join(root, 'plugin');
-const dest = path.resolve(process.env.MAGPIE_HUD_PLUGIN_DIR || 'E:\\DevCaches\\magpie-hud-plugin');
+const dest = path.resolve(process.env.MAGPIE_HUD_PLUGIN_DIR || path.join(process.env.LOCALAPPDATA ?? os.tmpdir(), 'magpie-hud', 'plugin'));
 const remove = process.argv.includes('--remove');
 
 function runMagpie(args) {
@@ -42,7 +43,7 @@ if (fs.existsSync(dest)) {
   } catch {
     // 不是插件目录
   }
-  if (name !== 'magpie-hud') {
+  if (name !== 'magpie-hud' && name !== 'magpie-hud-plugin') {
     console.error(`目标目录已存在且不是 magpie-hud 插件，拒绝覆盖: ${dest}`);
     process.exit(2);
   }
