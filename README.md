@@ -2,6 +2,14 @@
 
 Magpie 模型网关的 Windows 桌面悬浮窗仪表盘：只读网关的四个接口（trace、requests、usage、concurrency），一屏显示实时输出速率、今日消耗、缓存命中率与当前并发；不改 Magpie 的 provider、路由、额度或任何网关配置，应用自身只写 `%APPDATA%\magpie-hud`。
 
+![Magpie HUD](docs/hud-340x150.png)
+
+Magpie 插件页（状态、启停、实时读数与运行时配置）：
+
+![Magpie HUD 插件页](docs/plugin-page.png)
+
+> 只读网关，不修改 provider、路由组、额度或任何 Magpie 配置；数据来源与口径见下文。
+
 ## 目录
 
 ```
@@ -215,3 +223,8 @@ npm run verify               # UI 自检：固定假快照渲染后断言 DOM �
 - **`hud_start` 报找不到 exe**：按上面的优先级设置 `MAGPIE_HUD_EXE` 或插件 `exePath`，或先 `npm run build` 生成目录版。
 - **卸载与回滚**：`npm run uninstall-plugin` 会从 Magpie 移除插件并删除稳定副本；HUD 本身与 `%APPDATA%\magpie-hud` 不受影响，需要时从托盘「退出」并删除该目录。
 - **卸载**：退出应用后删除 `%APPDATA%\magpie-hud` 与仓库目录；依赖缓存可删 `E:\DevCaches\electron-cache`、`E:\DevCaches\electron-builder-cache`。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。
+
