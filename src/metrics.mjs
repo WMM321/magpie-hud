@@ -1,7 +1,11 @@
 // 把 trace 缓存 + usage + concurrency 汇总成悬浮窗所需的一份快照。
 
 import { activeRoutes } from './trace.mjs';
-import { realtimeRate, avg5m } from './rates.mjs';
+import { realtimeRate, avg5m, windowRate, lastN, decodeRate } from './rates.mjs';
+import { DEFAULT_RATE_VIEW, RATE_VIEWS } from './settings.mjs';
+
+const FIVE_MIN_MS = 300_000;
+const TEN_MIN_MS = 600_000;
 
 /**
  * 缓存命中率 = cache_read / (input + cache_read + cache_write - cache_unknown)。
@@ -59,9 +63,19 @@ export function buildSnapshot({
   stale,
   lastError,
   now,
+  rateView = DEFAULT_RATE_VIEW,
 }) {
   const active = activeRoutes(traceState);
   const realtime = realtimeRate(tracker, active, now);
+  const views = {
+    '5m': windowRate(tracker, now, FIVE_MIN_MS),
+    '10m': windowRate(tracker, now, TEN_MIN_MS),
+    today: decodeRate(usageToday),
+    '5req': lastN(tracker, 5, now),
+    '10req': lastN(tracker, 10, now),
+  };
+  const selectedKey = RATE_VIEWS.includes(rateView) ? rateView : DEFAULT_RATE_VIEW;
+  const selected = views[selectedKey];
   return {
     ts: now,
     online,
@@ -74,6 +88,19 @@ export function buildSnapshot({
       estimated: true,
     },
     avg5m: avg5m(tracker, now),
+    rates: {
+      live: {
+        total: realtime.total,
+        sampled: realtime.sampled,
+        byRoute: realtime.byRoute,
+      },
+      views,
+      selected: {
+        key: selectedKey,
+        value: selected.value,
+        samples: selected.samples,
+      },
+    },
     today: {
       tokens: todayTokens(usageToday),
       cost: typeof usageToday?.cost === 'number' ? usageToday.cost : null,

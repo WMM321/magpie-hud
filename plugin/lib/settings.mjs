@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS = {
   alwaysOnTop: true,
   clickThrough: false,
   windowHidden: false,
+  rateView: '5req',
 };
 
 export const DEFAULTS_VERSION = 2;
@@ -23,6 +24,14 @@ const MIN_WIDTH = 320;
 const MIN_HEIGHT = 120;
 const MIN_OPACITY = 0.4;
 const MAX_OPACITY = 1;
+/** 速率口径枚举：滑动窗口 / 今日平均 / 最近 N 轮。 */
+export const RATE_VIEWS = ['5m', '10m', 'today', '5req', '10req'];
+export const DEFAULT_RATE_VIEW = '5req';
+
+/** 非法速率口径回退默认值。 */
+export function normalizeRateView(value) {
+  return RATE_VIEWS.includes(value) ? value : DEFAULT_RATE_VIEW;
+}
 
 /** 把不透明度夹到 40%–100%，并保留两位小数。 */
 export function clampOpacity(value) {
@@ -55,6 +64,7 @@ export function normalizeSettings(raw) {
     alwaysOnTop: source.alwaysOnTop !== false,
     clickThrough: source.clickThrough === true,
     windowHidden: source.windowHidden === true,
+    rateView: normalizeRateView(source.rateView),
   };
 }
 

@@ -47,11 +47,23 @@ export function createHudTools(hud) {
           clickThrough: { type: 'boolean' },
           width: { type: 'number', description: 'window width in px, at least 320' },
           height: { type: 'number', description: 'window height in px, at least 120' },
+          rateView: {
+            type: 'string',
+            enum: ['5m', '10m', 'today', '5req', '10req'],
+            description:
+              'secondary rate view: 5m/10m sliding window, today average, last 5/10 requests',
+          },
           resetPosition: { type: 'boolean', description: 'center the window on the primary display' },
         },
       },
       async execute(args = {}) {
         const { resetPosition, ...patch } = args;
+        if (patch.rateView !== undefined && !['5m', '10m', 'today', '5req', '10req'].includes(patch.rateView)) {
+          return {
+            ok: false,
+            error: `未知速率口径: ${patch.rateView}（可用值 5m / 10m / today / 5req / 10req）`,
+          };
+        }
         const hasPatch = Object.keys(patch).length > 0;
         const configured = hasPatch ? await hud.configure(patch) : { ok: true, settings: hud.readSettings() };
         if (resetPosition === true) {

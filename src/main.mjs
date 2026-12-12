@@ -14,7 +14,7 @@ import { readControl, shouldApply } from './control.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const VERSION = '0.3.1';
+const VERSION = '0.4.0';
 const SELFTEST = process.env.MAGPIE_HUD_SELFTEST === '1';
 const START_CHECK = process.env.MAGPIE_HUD_START_CHECK === '1';
 const START_CHECK_MS = Number(process.env.MAGPIE_HUD_START_CHECK_MS) || 2000;
@@ -35,6 +35,16 @@ const SELFTEST_SNAPSHOT = {
   unpriced: 3,
   cacheHitToday: 0.813,
   cacheHit7d: 0.79,
+  rates: {
+    views: {
+      '5m': { value: 36.7, samples: 5 },
+      '10m': { value: 35.2, samples: 9 },
+      today: { value: 70.6, samples: 650 },
+      '5req': { value: 36.7, samples: 5 },
+      '10req': { value: 35.2, samples: 9 },
+    },
+    selected: { key: '5req', value: 36.7, samples: 5 },
+  },
 };
 
 app.setName('magpie-hud');
@@ -129,6 +139,7 @@ function toggleWindow() {
 // 重新读盘并整体应用一次，窗口不必重启。
 function applySettingsFromDisk({ resetPosition = false } = {}) {
   settings = { ...loadSettings(settingsFile()) };
+  collector?.setRateView(settings.rateView);
   if (win && !win.isDestroyed()) {
     win.setAlwaysOnTop(settings.alwaysOnTop);
     win.setIgnoreMouseEvents(settings.clickThrough, { forward: true });
@@ -295,6 +306,7 @@ function pickSnapshot(snapshot) {
     unpriced: snapshot.today?.unpriced ?? 0,
     cacheHitToday: snapshot.today?.cacheHit ?? null,
     cacheHit7d: snapshot.cache7d ?? null,
+    rates: snapshot.rates ?? null,
   };
 }
 
@@ -328,6 +340,7 @@ function runSelftest() {
     const domText = String(text ?? '');
     checks.realtime = domText.includes('29');
     checks.avg5m = domText.includes('36.7');
+    checks.rateView = domText.includes('近 5 轮');
     checks.tokens = domText.includes('141.7M');
     checks.cost = domText.includes('$6.89');
     checks.unpriced = domText.includes('3 次未定价');
@@ -375,6 +388,7 @@ app.whenReady().then(() => {
 
   const { base, key } = resolveGateway(process.env);
   collector = new Collector({ base, key });
+  collector.setRateView(settings.rateView);
   collector.start();
   startDataPush();
 

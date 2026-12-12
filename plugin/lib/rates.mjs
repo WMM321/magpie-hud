@@ -10,6 +10,9 @@
 const SAMPLE_WINDOW_MS = 3000;
 const MAX_SAMPLE_GAP_MS = 5000;
 const AVG_WINDOW_MS = 300_000;
+const LONG_WINDOW_MS = 600_000;
+/** 完成条目保留 1 小时：10 分钟窗口与近 10 轮都从这里取数。 */
+const COMPLETION_WINDOW_MS = 3_600_000;
 const MAX_COMPLETIONS = 5000;
 /** 可评分的生成窗口：200ms ≤ genMs < 3600s。 */
 const MIN_GEN_MS = 200;
@@ -185,7 +188,7 @@ export function recordCompletion(tracker, route, now = Date.now()) {
 /**
  * 把 requests 接口回补的行按 route_id 去重并入完成缓冲。
  * 时间戳无法解析的行直接丢弃（不用 now 兜底，否则会全部算作「刚刚完成」，
- * 使 5 分钟平均速率虚高数倍）；落在 5 分钟窗口外的行同样不进缓冲。
+ * 使平均速率虚高数倍）；落在 1 小时窗口外的行同样不进缓冲。
  * 同一 route_id 可能因重试出现多行（429 失败行 out=0 + 200 成功行 out>0），
  * 去重时取窗口内 out 最大的那条，既不重复计数也不丢成功输出。
  * @param {object} tracker
@@ -194,7 +197,7 @@ export function recordCompletion(tracker, route, now = Date.now()) {
  * @returns {object[]} 实际新增的条目
  */
 export function addRequestRows(tracker, rows, now = Date.now()) {
-  const cutoff = now - AVG_WINDOW_MS;
+  const cutoff = now - COMPLETION_WINDOW_MS;
   const best = new Map();
   for (const row of rows ?? []) {
     const id = row?.route_id;
@@ -229,22 +232,78 @@ export function addRequestRows(tracker, rows, now = Date.now()) {
  * @returns {number|null}
  */
 export function avg5m(tracker, now = Date.now()) {
-  const cutoff = now - AVG_WINDOW_MS;
+  return windowRate(tracker, now, AVG_WINDOW_MS).value;
+}
+
+/**
+ * 任意滑动窗口的生成速度 = Σrated_out ÷ Σrated_genMs × 1000（加权，不逐请求平均）。
+ * 只统计可评分行：out > 0 且 200 ≤ genMs < 3600s；空闲与首字等待不进分母。
+ * @param {object} tracker
+ * @param {number} [now]
+ * @param {number} [windowMs]
+ * @returns {{ value: number|null, samples: number }}
+ */
+export function windowRate(tracker, now = Date.now(), windowMs = AVG_WINDOW_MS) {
+  const cutoff = now - windowMs;
   let outSum = 0;
   let genSum = 0;
+  let samples = 0;
   for (const entry of tracker.completions) {
-    if (entry.at < cutoff) continue;
+    if (entry.at < cutoff || entry.at > now + FUTURE_TOLERANCE_MS) continue;
     if (!isRated(entry.out, entry.genMs)) continue;
     outSum += entry.out;
     genSum += entry.genMs;
+    samples += 1;
   }
-  if (genSum <= 0) return null;
-  return (outSum / genSum) * 1000;
+  if (genSum <= 0) return { value: null, samples };
+  return { value: (outSum / genSum) * 1000, samples };
+}
+
+/**
+ * 最近 N 轮完成请求的加权生成速度：Σout ÷ ΣgenMs × 1000。
+ * 「最近」按请求完成时间 at 排序；不足 N 条时用现有条数，空集返回 null。
+ * @param {object} tracker
+ * @param {number} n
+ * @param {number} [now]
+ * @returns {{ value: number|null, samples: number }}
+ */
+export function lastN(tracker, n, now = Date.now()) {
+  if (!Number.isInteger(n) || n <= 0) return { value: null, samples: 0 };
+  const recent = tracker.completions
+    .filter((entry) => entry.at <= now + FUTURE_TOLERANCE_MS && isRated(entry.out, entry.genMs))
+    .sort((a, b) => b.at - a.at)
+    .slice(0, n);
+  if (recent.length === 0) return { value: null, samples: 0 };
+  let outSum = 0;
+  let genSum = 0;
+  for (const entry of recent) {
+    outSum += entry.out;
+    genSum += entry.genMs;
+  }
+  if (genSum <= 0) return { value: null, samples: 0 };
+  return { value: (outSum / genSum) * 1000, samples: recent.length };
+}
+
+/**
+ * 今日平均生成速度 = decode_out ÷ decode_ms × 1000。
+ * 网关字段缺失或 decode_ms <= 0 时返回 null，不用本地行兜底。
+ * @param {object|null} usageToday
+ * @returns {{ value: number|null, samples: number }}
+ */
+export function decodeRate(usageToday) {
+  if (!usageToday || typeof usageToday !== 'object') return { value: null, samples: 0 };
+  const out = Number(usageToday.decode_out);
+  const ms = Number(usageToday.decode_ms);
+  const samples = Number.isFinite(usageToday.decode_n) ? usageToday.decode_n : 0;
+  if (!Number.isFinite(out) || !Number.isFinite(ms) || out <= 0 || ms <= 0) {
+    return { value: null, samples };
+  }
+  return { value: (out / ms) * 1000, samples };
 }
 
 /** 丢弃窗口外的完成条目，并同步重建 seenCompletionIds，避免长期运行内存增长。 */
 export function pruneCompletions(tracker, now = Date.now()) {
-  const cutoff = now - AVG_WINDOW_MS;
+  const cutoff = now - COMPLETION_WINDOW_MS;
   tracker.completions = tracker.completions.filter((entry) => entry.at >= cutoff);
   tracker.seenCompletionIds = new Set(tracker.completions.map((entry) => entry.routeId));
 }

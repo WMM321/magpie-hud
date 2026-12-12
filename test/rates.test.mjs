@@ -208,8 +208,8 @@ test('窗口外的行被跳过不进缓冲', () => {
   const added = addRequestRows(
     tracker,
     [
-      { route_id: 'old', out: 999, t: now - 300_001 },
-      { route_id: 'edge', out: 100, t: now - 299_000 },
+      { route_id: 'old', out: 999, t: now - 3_600_001 },
+      { route_id: 'edge', out: 100, t: now - 3_599_000 },
       { route_id: 'future', out: 100, t: now + 60_000 },
     ],
     now,
@@ -296,19 +296,19 @@ test('实时速率为所有进行中路由之和', () => {
 test('pruneCompletions 丢弃窗口外条目', () => {
   const tracker = createRateTracker();
   tracker.completions.push({ routeId: 'x', out: 100, at: 1000 });
-  tracker.completions.push({ routeId: 'y', out: 200, at: 400000 });
-  pruneCompletions(tracker, 450000);
+  tracker.completions.push({ routeId: 'y', out: 200, at: 6_000_000 });
+  pruneCompletions(tracker, 7_200_000);
   assert.equal(tracker.completions.length, 1);
   assert.equal(tracker.completions[0].routeId, 'y');
 });
 
 test('pruneCompletions 同步重建 seenCompletionIds', () => {
   const tracker = createRateTracker();
-  tracker.completions.push({ routeId: 'keep', out: 100, at: 400000, genMs: 1000 });
+  tracker.completions.push({ routeId: 'keep', out: 100, at: 6_000_000, genMs: 1000 });
   tracker.completions.push({ routeId: 'drop', out: 100, at: 1000, genMs: 1000 });
   tracker.seenCompletionIds.add('keep');
   tracker.seenCompletionIds.add('drop');
   tracker.seenCompletionIds.add('leaked');
-  pruneCompletions(tracker, 450000);
+  pruneCompletions(tracker, 7_200_000);
   assert.deepEqual([...tracker.seenCompletionIds], ['keep']);
 });

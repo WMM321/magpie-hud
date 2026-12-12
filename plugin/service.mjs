@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAX_BODY = 64 * 1024;
-export const PLUGIN_BUILD = '0.3.1';
+export const PLUGIN_BUILD = '0.4.0';
 
 /** 调用 API 必须带的自定义头。 */
 export const TOKEN_HEADER = ['x-magpie-hud', 'token'].join('-');
@@ -36,6 +36,140 @@ const CSP = [
   "base-uri 'none'",
   "form-action 'none'",
 ].join('; ');
+
+/** Magpie 主题 token 的权威值（取自 internal/gui/assets/app.css）。 */
+const THEME_TOKENS = {
+  light: {
+    '--magpie-bg': '#f4f4f6',
+    '--magpie-card': '#ffffff',
+    '--magpie-card-2': '#f9f9fb',
+    '--magpie-pill': '#f1f1f4',
+    '--magpie-seg-track': '#e6e6eb',
+    '--magpie-line': '#e3e3e8',
+    '--magpie-line-2': '#ecf0f0',
+    '--magpie-fg': '#1c1c21',
+    '--magpie-fg-2': '#4b4b53',
+    '--magpie-muted': '#85858d',
+    '--magpie-faint': '#b9b9c2',
+    '--magpie-accent': '#4f46e5',
+    '--magpie-accent-soft': '#eeedfd',
+    '--magpie-green': '#189a58',
+    '--magpie-red': '#d64545',
+    '--magpie-amber': '#b45309',
+    '--magpie-pane': '#ffffff',
+    '--magpie-font': '"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif',
+    '--magpie-font-mono': '"Cascadia Mono",Consolas,monospace',
+    '--magpie-code': '"Cascadia Mono",Consolas,monospace',
+    '--magpie-radius-control': '6px',
+    '--magpie-radius-card': '10px',
+    '--magpie-radius-seg': '8px',
+    '--magpie-radius-pill': '999px',
+  },
+  dark: {
+    '--magpie-bg': '#1a1a1e',
+    '--magpie-card': '#232327',
+    '--magpie-card-2': '#1f1f23',
+    '--magpie-pill': '#2d2d33',
+    '--magpie-seg-track': '#2d2d33',
+    '--magpie-line': '#333339',
+    '--magpie-line-2': '#2c2c32',
+    '--magpie-fg': '#ededf1',
+    '--magpie-fg-2': '#b9b9c1',
+    '--magpie-muted': '#9c9ca6',
+    '--magpie-faint': '#b9b9c2',
+    '--magpie-accent': '#a5b4fc',
+    '--magpie-accent-soft': '#2b2c47',
+    '--magpie-green': '#6fd99b',
+    '--magpie-red': '#f28b82',
+    '--magpie-amber': '#f2b544',
+    '--magpie-pane': 'rgba(35, 35, 39, .82)',
+    '--magpie-font': '"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif',
+    '--magpie-font-mono': '"Cascadia Mono",Consolas,monospace',
+    '--magpie-code': '"Cascadia Mono",Consolas,monospace',
+    '--magpie-radius-control': '6px',
+    '--magpie-radius-card': '10px',
+    '--magpie-radius-seg': '8px',
+    '--magpie-radius-pill': '999px',
+  },
+};
+
+const COLOR_TOKENS = new Set([
+  '--magpie-bg',
+  '--magpie-card',
+  '--magpie-card-2',
+  '--magpie-pill',
+  '--magpie-seg-track',
+  '--magpie-line',
+  '--magpie-line-2',
+  '--magpie-fg',
+  '--magpie-fg-2',
+  '--magpie-muted',
+  '--magpie-faint',
+  '--magpie-accent',
+  '--magpie-accent-soft',
+  '--magpie-green',
+  '--magpie-red',
+  '--magpie-amber',
+  '--magpie-pane',
+]);
+const FONT_TOKENS = new Set(['--magpie-font', '--magpie-font-mono', '--magpie-code']);
+const LENGTH_TOKENS = new Set([
+  '--magpie-radius-control',
+  '--magpie-radius-card',
+  '--magpie-radius-seg',
+  '--magpie-radius-pill',
+]);
+const THEME_TOKEN_KEYS = new Set([...COLOR_TOKENS, ...FONT_TOKENS, ...LENGTH_TOKENS]);
+const COLOR_VALUE = /^(#[0-9a-f]{3,8}|rgba?\([^)]*\)|hsla?\([^)]*\))$/i;
+const FONT_VALUE = /^[A-Za-z0-9\s,"'-]+$/;
+const LENGTH_VALUE = /^\d+(\.\d+)?(px|rem|em)?$/;
+
+/** 校验单个主题 token；不合法返回 null。 */
+function safeThemeValue(key, value) {
+  if (!THEME_TOKEN_KEYS.has(key)) return null;
+  if (typeof value !== 'string' || value.length === 0 || value.length > 200) return null;
+  if (/[;{}<>\\]/.test(value)) return null;
+  if (/(?:url|expression)\s*\(|@import|javascript:/i.test(value)) return null;
+  if (COLOR_TOKENS.has(key)) return COLOR_VALUE.test(value) ? value : null;
+  if (FONT_TOKENS.has(key)) return FONT_VALUE.test(value) ? value : null;
+  if (LENGTH_TOKENS.has(key)) return LENGTH_VALUE.test(value) ? value : null;
+  return null;
+}
+
+/**
+ * 解析 bridge 传来的 base64url JSON：{ theme, lang, tokens }。
+ * 解析失败或字段非法时返回 null，由页面回退到自身媒体查询主题。
+ */
+export function decodeTheme(raw) {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 8192) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (!parsed || typeof parsed !== 'object') return null;
+    const theme = parsed.theme === 'dark' ? 'dark' : parsed.theme === 'light' ? 'light' : null;
+    const lang =
+      typeof parsed.lang === 'string' && /^[A-Za-z-]{2,10}$/.test(parsed.lang) ? parsed.lang : null;
+    const tokens =
+      parsed.tokens && typeof parsed.tokens === 'object' && !Array.isArray(parsed.tokens)
+        ? parsed.tokens
+        : null;
+    return { theme, lang, tokens, wall: parsed.wall === true };
+  } catch {
+    return null;
+  }
+}
+
+/** 把主题 token 合并到对应主题的权威表，生成安全的 :root 样式。 */
+function themeStyle(theme, tokens) {
+  const merged = { ...THEME_TOKENS[theme] };
+  for (const [key, value] of Object.entries(tokens ?? {})) {
+    const safe = safeThemeValue(key, value);
+    if (safe != null) merged[key] = safe;
+  }
+  const declarations = Object.entries(merged)
+    .map(([key, value]) => `${key}:${value}`)
+    .join(';');
+  return `:root{color-scheme:${theme};${declarations}}`;
+}
 
 /** 每个服务进程一个随机令牌（256 bit，hex）。 */
 export function generateToken() {
@@ -161,11 +295,15 @@ export function createService({
     }
   });
 
-  const serviceStatus = () => ({
-    ts: now(),
-    ...hud.status(),
-    snapshot: collector?.snapshot ?? null,
-  });
+  const serviceStatus = () => {
+    const status = hud.status();
+    collector?.setRateView?.(status.settings?.rateView);
+    return {
+      ts: now(),
+      ...status,
+      snapshot: collector?.snapshot ?? null,
+    };
+  };
 
   /** 服务实际监听端口（CORS 的「自身精确 origin」要用它）。 */
   const boundPort = () => {
@@ -173,14 +311,40 @@ export function createService({
     return address && typeof address === 'object' ? address.port : undefined;
   };
 
-  /** 把令牌写进页面 HTML：<meta name="magpie-hud-token" content="...">。 */
-  const renderUi = () => {
-    const source = fs.readFileSync(uiFile, 'utf8');
+  /**
+   * 把令牌与 Magpie 主题写进页面 HTML。
+   * 主题只接受白名单 token；解析失败时保留页面自己的浅/暗媒体查询回退。
+   */
+  const renderUi = (url) => {
+    let source = fs.readFileSync(uiFile, 'utf8');
     const meta = `<meta name="magpie-hud-token" content="${token}" />`;
-    if (/<head[^>]*>/i.test(source)) {
-      return source.replace(/<head[^>]*>/i, (tag) => `${tag}\n    ${meta}`);
+    const themeInfo = decodeTheme(url?.searchParams?.get('t'));
+    const theme = themeInfo?.theme ?? null;
+    if (themeInfo?.lang) {
+      source = source.replace(/<html([^>]*)>/i, (_tag, attrs) => {
+        const cleaned = attrs.replace(/\slang="[^"]*"/i, '');
+        return `<html${cleaned} lang="${themeInfo.lang}">`;
+      });
     }
-    return `${meta}\n${source}`;
+    if (theme) {
+      source = source.replace(/<html([^>]*)>/i, (_tag, attrs) => {
+        const cleaned = attrs.replace(/\sdata-theme="[^"]*"/i, '');
+        return `<html${cleaned} data-theme="${theme}">`;
+      });
+    }
+    if (themeInfo?.wall) {
+      source = source.replace(/<html([^>]*)>/i, (_tag, attrs) => {
+        const cleaned = attrs.replace(/\sdata-magpie-wall(?:="[^"]*")?/i, '');
+        return `<html${cleaned} data-magpie-wall>`;
+      });
+    }
+    const injection = theme
+      ? `${meta}\n    <style data-magpie-theme>${themeStyle(theme, themeInfo.tokens)}</style>`
+      : meta;
+    if (/<head[^>]*>/i.test(source)) {
+      return source.replace(/<head[^>]*>/i, (tag) => `${tag}\n    ${injection}`);
+    }
+    return `${injection}\n${source}`;
   };
 
   async function route(req, res) {
@@ -218,7 +382,7 @@ export function createService({
         'Referrer-Policy': 'no-referrer',
         'X-Content-Type-Options': 'nosniff',
       });
-      res.end(renderUi());
+      res.end(renderUi(url));
       return;
     }
 

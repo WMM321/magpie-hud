@@ -1,6 +1,6 @@
 {
   "name": "magpie-hud",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "description": "Magpie 模型网关的 Windows 桌面悬浮窗仪表盘",
   "main": "src/main.mjs",

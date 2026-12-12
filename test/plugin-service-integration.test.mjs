@@ -142,8 +142,12 @@ test('打包内容自检：ui.html 与令牌逻辑随包发布', () => {
   const uiFile = path.join(pluginDir, 'ui.html');
   const html = fs.readFileSync(uiFile, 'utf8');
   assert.ok(html.includes('magpie-hud-token'));
+  assert.ok(html.includes('实时速率'));
+  assert.ok(!html.includes('实时速率（估算）'));
+  assert.equal((html.match(/data-view="/g) ?? []).length, 5);
+  assert.ok(html.includes('id="avg-label"'));
   const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.3.1');
+  assert.equal(pkg.version, '0.4.0');
   assert.ok(pkg.files.includes('ui.html'));
   assert.ok(pkg.files.includes('service.mjs'));
   assert.ok(fs.existsSync(path.join(pluginDir, 'service.mjs')));
@@ -174,6 +178,7 @@ test('ui.html 内联脚本：fetch 自动带上页面里的令牌', async () => 
       },
       querySelector: (selector) =>
         selector.includes('magpie-hud-token') ? { content: token } : null,
+      querySelectorAll: () => [],
     },
     fetch: async (url, options = {}) => {
       calls.push({ url, options });

@@ -15,10 +15,19 @@ const dot = byId('status-dot');
 const statusText = byId('status-text');
 const realtimeEl = byId('realtime');
 const avg5mEl = byId('avg5m');
+const rateLabelEl = byId('rate-label');
 const tokensEl = byId('tokens');
 const costEl = byId('cost');
 const unpricedEl = byId('unpriced');
 const cacheHitEl = byId('cache-hit');
+
+const RATE_LABELS = {
+  '5m': '近 5 分钟',
+  '10m': '近 10 分钟',
+  today: '今日平均',
+  '5req': '近 5 轮',
+  '10req': '近 10 轮',
+};
 
 /** 按快照更新 DOM。 */
 export function renderSnapshot(snapshot) {
@@ -41,7 +50,10 @@ export function renderSnapshot(snapshot) {
   if (snapshot.running > 0 && snapshot.realtimeSampled === 0) {
     realtimeEl.textContent = '—';
   }
-  avg5mEl.textContent = formatRate1(snapshot.avg5m);
+  const selected = snapshot.rates?.selected;
+  const rateValue = selected?.value ?? snapshot.avg5m;
+  avg5mEl.textContent = formatRate1(rateValue);
+  if (rateLabelEl) rateLabelEl.textContent = RATE_LABELS[selected?.key] ?? '近 5 轮';
   tokensEl.textContent = formatTokens(snapshot.tokensToday);
   costEl.textContent = formatUsd(snapshot.costToday);
   unpricedEl.textContent = formatUnpriced(snapshot.unpriced);

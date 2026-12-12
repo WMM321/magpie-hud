@@ -10,6 +10,7 @@ import {
   pruneCompletions,
 } from './rates.mjs';
 import { buildSnapshot } from './metrics.mjs';
+import { DEFAULT_RATE_VIEW } from './settings.mjs';
 
 export const BASE_INTERVALS = {
   trace: 500,
@@ -43,6 +44,13 @@ export class Collector {
     this.running = false;
     this.timer = null;
     this.nextAt = { trace: 0, concurrency: 0, usage: 0, requests: 0 };
+    this.rateView = DEFAULT_RATE_VIEW;
+  }
+
+  /** 速率口径由设置决定：外部改 settings.json 后调用本方法刷新。 */
+  setRateView(value) {
+    this.rateView = value;
+    if (this.snapshot) this.rebuildSnapshot(this.now());
   }
 
   intervalFor(name) {
@@ -126,8 +134,8 @@ export class Collector {
 
   async pollRequests(now) {
     try {
-      // limit 提到 200：5 分钟内可能远超 50 条，50 会系统性低估生成速度。
-      const res = await fetchRequests(this.base, this.key, 'today', 200, 0);
+      // limit 提到 500：10 分钟窗口与近 10 轮都要靠这一批行，200 会截断。
+      const res = await fetchRequests(this.base, this.key, 'today', 500, 0);
       addRequestRows(this.tracker, res?.rows ?? [], now);
       pruneCompletions(this.tracker, now);
       this.markOk('requests', now);
@@ -151,6 +159,7 @@ export class Collector {
       stale: this.stale,
       lastError: this.lastError,
       now,
+      rateView: this.rateView,
     });
     return this.snapshot;
   }

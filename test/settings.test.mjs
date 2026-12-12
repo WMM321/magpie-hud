@@ -57,6 +57,15 @@ test('手动改过尺寸的老配置保持原样', () => {
   assert.equal(kept.defaultsVersion, 2);
 });
 
+test('rateView：默认近 5 轮，非法值回退默认，合法值保留', () => {
+  assert.equal(normalizeSettings({}).rateView, '5req');
+  assert.equal(normalizeSettings({ rateView: 'today' }).rateView, 'today');
+  assert.equal(normalizeSettings({ rateView: '10m' }).rateView, '10m');
+  assert.equal(normalizeSettings({ rateView: 'banana' }).rateView, '5req');
+  assert.equal(normalizeSettings({ rateView: 42 }).rateView, '5req');
+  assert.equal(DEFAULT_SETTINGS.rateView, '5req');
+});
+
 test('已带版本号的 380x168 视为用户自己的尺寸，不迁移', () => {
   const kept = normalizeSettings({ defaultsVersion: 2, width: 380, height: 168 });
   assert.equal(kept.width, 380);

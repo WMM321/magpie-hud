@@ -99,6 +99,16 @@ test('buildSnapshot 字段齐全且口径正确', () => {
   assert.equal(snapshot.realtime.estimated, true);
   assert.equal(snapshot.realtime.sampled, 0);
   assert.equal(snapshot.avg5m, null);
+  assert.equal(snapshot.rates.selected.key, '5req');
+  assert.equal(snapshot.rates.selected.value, null);
+  assert.deepEqual(Object.keys(snapshot.rates.views).sort(), [
+    '10m',
+    '10req',
+    '5m',
+    '5req',
+    'today',
+  ]);
+  assert.equal(snapshot.rates.views.today.value, null);
 });
 
 test('usage 为空时快照仍可用', () => {
@@ -118,4 +128,33 @@ test('usage 为空时快照仍可用', () => {
   assert.equal(snapshot.today.cacheHit, null);
   assert.equal(snapshot.cache7d, null);
   assert.deepEqual(snapshot.concurrency, { running: 0, waiting: 0 });
+});
+
+test('rateView 选择 10req 时 rates.selected 跟随，avg5m 仍为 5 分钟口径', () => {
+  const tracker = createRateTracker();
+  const now = 1_000_000;
+  tracker.completions.push({ routeId: 'old', out: 60, at: now - 400_000, genMs: 1000 });
+  tracker.completions.push({ routeId: 'a', out: 100, at: now - 100_000, genMs: 1000 });
+  tracker.completions.push({ routeId: 'b', out: 200, at: now - 50_000, genMs: 1000 });
+  const snapshot = buildSnapshot({
+    traceState: createTraceState(),
+    tracker,
+    usageToday: { decode_out: 40000, decode_ms: 2000, decode_n: 12 },
+    usage7d: null,
+    concurrency: null,
+    online: true,
+    stale: false,
+    lastError: null,
+    now,
+    rateView: '10req',
+  });
+  assert.equal(snapshot.rates.selected.key, '10req');
+  assert.equal(snapshot.rates.selected.value, 120); // (60+100+200) / 3s
+  assert.equal(snapshot.rates.selected.samples, 3);
+  assert.equal(snapshot.rates.views['5m'].value, 150); // (100+200) / 2s
+  assert.equal(snapshot.rates.views['10m'].value, 120);
+  assert.equal(snapshot.rates.views.today.value, 20000);
+  assert.equal(snapshot.rates.views['5req'].value, 120); // 只有 3 条可用，近 5 轮退化为这 3 条
+  assert.equal(snapshot.rates.views['10req'].value, 120);
+  assert.equal(snapshot.avg5m, 150);
 });

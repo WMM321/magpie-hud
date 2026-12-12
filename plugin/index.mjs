@@ -44,6 +44,7 @@ export default async function magpieHud(ctx = {}) {
 
   const { base, key } = resolveGateway(process.env);
   const collector = new Collector({ base, key });
+  collector.setRateView(hud.readSettings().rateView);
 
   const service = createService({ hud, collector, log });
   const port = positivePort(options.controlPort) ?? DEFAULT_CONTROL_PORT;

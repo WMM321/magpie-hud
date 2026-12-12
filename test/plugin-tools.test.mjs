@@ -54,6 +54,13 @@ test('工具集包含约定的五个工具与 JSON Schema', () => {
   }
   assert.ok(tools.hud_config.args.properties.opacity);
   assert.ok(tools.hud_config.args.properties.width);
+  assert.deepEqual(tools.hud_config.args.properties.rateView.enum, [
+    '5m',
+    '10m',
+    'today',
+    '5req',
+    '10req',
+  ]);
 });
 
 test('hud_status 返回真实状态', async () => {
@@ -90,4 +97,17 @@ test('hud_config resetPosition 走位置重置', async () => {
   const result = await tools.hud_config.execute({ resetPosition: true });
   assert.equal(result.reset.ok, true);
   assert.ok(hud.calls.includes('resetPosition'));
+});
+
+test('hud_config rateView：合法值透传，非法值拒绝且不写设置', async () => {
+  const hud = fakeHud();
+  const tools = createHudTools(hud);
+  const written = await tools.hud_config.execute({ rateView: '10req' });
+  assert.equal(written.ok, true);
+  assert.deepEqual(hud.calls[0], ['configure', { rateView: '10req' }]);
+
+  const rejected = await tools.hud_config.execute({ rateView: 'banana' });
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.error, /5m/);
+  assert.equal(hud.calls.length, 1);
 });

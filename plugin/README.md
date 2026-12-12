@@ -70,12 +70,14 @@ magpie plugin add .\plugin
 | `controlPort` | `3500` | 页面与控制服务端口（仅绑定 127.0.0.1） |
 | `opacity` / `alwaysOnTop` / `clickThrough` | `0.9` / `true` / `false` | HUD 初值 |
 | `width` / `height` | `340` / `150` | HUD 初值 |
+| `rateView` | `5req` | 次级速率口径：`5m` / `10m` / `today` / `5req` / `10req` |
 
 ## 行为说明
 
 - 插件宿主启动时读取 `%APPDATA%\magpie-hud\alive` 心跳（Windows）；新鲜且 pid 存活就不重复拉起，否则用 `explorer.exe` detached 启动，使其独立于插件宿主。
 - 非 Windows 平台不启动看护；普通加载不写设置文件，但通过页面或 `hud_config` 保存设置时会写入该平台的配置目录（macOS `~/Library/Application Support/magpie-hud/settings.json`，Linux `$XDG_CONFIG_HOME/magpie-hud/settings.json` 或 `~/.config/magpie-hud/settings.json`），页面与工具照常可用。
 - `hud_stop` 是协作式停止：写控制文件让 HUD 自己退出，不强杀进程。
+- 页面主题跟随 Magpie：bridge 把 `theme`/`lang` 与主题 token 传给本地服务，服务端只接受白名单 token；keep-alive 下切换主题后需重新打开插件页。
 - 停用插件只停止看护与页面服务，不会结束已经在运行的 HUD。
 - 托盘「退出」只在本次插件宿主生命周期内生效；宿主重启后会按心跳重新判断。
 

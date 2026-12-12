@@ -186,7 +186,7 @@ export function createHud({
   const ensureInitialSettings = (options = {}) => {
     if (exists(paths.settings)) return { created: false, settings: readSettings() };
     const seed = { ...DEFAULT_SETTINGS };
-    for (const key of ['width', 'height', 'opacity', 'alwaysOnTop', 'clickThrough']) {
+    for (const key of ['width', 'height', 'opacity', 'alwaysOnTop', 'clickThrough', 'rateView']) {
       if (options[key] !== undefined) seed[key] = options[key];
     }
     const settings = normalizeSettings(seed);

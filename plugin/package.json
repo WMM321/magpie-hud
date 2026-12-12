@@ -1,6 +1,6 @@
 {
   "name": "magpie-hud-plugin",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "type": "module",
   "main": "./index.mjs",
   "description": "Magpie HUD 随 Magpie 启动的看护、状态页与工具（网关只读）",
@@ -15,7 +15,8 @@
       "alwaysOnTop": true,
       "clickThrough": false,
       "width": 340,
-      "height": 150
+      "height": 150,
+      "rateView": "5req"
     },
     "page": {
       "title": "Magpie HUD",
