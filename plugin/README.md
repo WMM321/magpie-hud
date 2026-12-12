@@ -8,7 +8,7 @@ Magpie HUD 的 Magpie 插件：在 Magpie 启动时看护 Windows 桌面悬浮�
 
 ## Requirements（Windows only）
 
-- **本插件只支持 Windows**：悬浮窗本体是 Electron 桌面应用，只有 Windows 能跑。其它平台仍可安装插件并使用页面与工具，但不会拉起悬浮窗，也不会写设置目录。
+- **本插件只支持 Windows**：悬浮窗本体是 Electron 桌面应用，只有 Windows 能跑。其它平台仍可安装插件并使用页面与工具，但不会拉起悬浮窗；普通加载不写设置文件，保存设置时仍会写入该平台的配置目录（macOS `~/Library/Application Support/magpie-hud/settings.json`，Linux `$XDG_CONFIG_HOME/magpie-hud/settings.json` 或 `~/.config/magpie-hud/settings.json`，Windows `%APPDATA%\magpie-hud\settings.json`）。
 - **本 npm 包里没有悬浮窗**：340×150 置顶悬浮窗是**单独的 Electron 应用**，需要你自行从仓库源码构建，本包不含预编译 exe。
 - **没有窗口时插件仍然可用**：页面、实时读数与五个工具照常工作；状态里的 `exe` 一栏会显示「未找到 HUD 可执行文件」，`hud_start` 会返回明确的「未找到」错误。
 
@@ -74,7 +74,7 @@ magpie plugin add .\plugin
 ## 行为说明
 
 - 插件宿主启动时读取 `%APPDATA%\magpie-hud\alive` 心跳（Windows）；新鲜且 pid 存活就不重复拉起，否则用 `explorer.exe` detached 启动，使其独立于插件宿主。
-- 非 Windows 平台不启动看护、不写设置目录，只保留页面与工具。
+- 非 Windows 平台不启动看护；普通加载不写设置文件，但通过页面或 `hud_config` 保存设置时会写入该平台的配置目录（macOS `~/Library/Application Support/magpie-hud/settings.json`，Linux `$XDG_CONFIG_HOME/magpie-hud/settings.json` 或 `~/.config/magpie-hud/settings.json`），页面与工具照常可用。
 - `hud_stop` 是协作式停止：写控制文件让 HUD 自己退出，不强杀进程。
 - 停用插件只停止看护与页面服务，不会结束已经在运行的 HUD。
 - 托盘「退出」只在本次插件宿主生命周期内生效；宿主重启后会按心跳重新判断。

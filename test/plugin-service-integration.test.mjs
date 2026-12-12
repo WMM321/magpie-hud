@@ -16,7 +16,7 @@ function fakeHud() {
     status: () => ({
       running: false,
       pid: null,
-      version: '0.3.0',
+      version: '0.3.1',
       heartbeatAgeMs: null,
       settings,
       exe: { path: null, source: 'none' },
@@ -122,7 +122,7 @@ test('最小反代：自定义令牌头被透传后 API 仍可用', async (t) =>
   assert.ok(html.includes(`content="${token}"`));
 
   const status = await fetch(proxy.base + '/api/status', {
-    headers: { Origin: proxy.base, [TOKEN_HEADER]: token },
+    headers: { [TOKEN_HEADER]: token },
   });
   assert.equal(status.status, 200);
   assert.equal((await status.json()).running, false);
@@ -132,7 +132,7 @@ test('最小反代：一旦剥掉令牌头就会 403（说明该头必须被转�
   const { port, token } = await startService(t);
   const proxy = await startProxy(t, port, { stripTokenHeader: true });
   const status = await fetch(proxy.base + '/api/status', {
-    headers: { Origin: proxy.base, [TOKEN_HEADER]: token },
+    headers: { [TOKEN_HEADER]: token },
   });
   assert.equal(status.status, 403);
 });
@@ -143,7 +143,7 @@ test('打包内容自检：ui.html 与令牌逻辑随包发布', () => {
   const html = fs.readFileSync(uiFile, 'utf8');
   assert.ok(html.includes('magpie-hud-token'));
   const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.3.0');
+  assert.equal(pkg.version, '0.3.1');
   assert.ok(pkg.files.includes('ui.html'));
   assert.ok(pkg.files.includes('service.mjs'));
   assert.ok(fs.existsSync(path.join(pluginDir, 'service.mjs')));

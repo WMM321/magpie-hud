@@ -6,7 +6,8 @@
 // - 每个服务进程生成一个随机令牌，页面 HTML 内联携带，/api/* 必须带 x-magpie-hud-token；
 // - HTML 响应永不带 CORS 头，跨源页面读不到令牌，也就调不动 API；
 // - CSP frame-ancestors 只允许 'self' wails: http://wails.localhost，外部网页无法嵌入本页；
-// - Origin 决定「是否下发 CORS 头」；跨站来源的请求一律 403（本机回环除外，见 isAcceptedOrigin）。
+// - Origin 决定「是否下发 CORS 头」；只接受缺失/null、wails 和本服务精确 origin，其它来源一律 403。
+//   magpie web 的 _magpie/service/ 反代只在 Origin 缺失或 null 时转发，其它 Origin 在代理层就已被 403。
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -16,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAX_BODY = 64 * 1024;
-export const PLUGIN_BUILD = '0.3.0';
+export const PLUGIN_BUILD = '0.3.1';
 
 /** 调用 API 必须带的自定义头。 */
 export const TOKEN_HEADER = ['x-magpie-hud', 'token'].join('-');
@@ -69,15 +70,15 @@ export function isAllowedOrigin(origin, port) {
 }
 
 /**
- * 请求准入：允许的 origin，或任意本机回环 origin（magpie web 反代时浏览器 origin 是
- * Magpie 自己的回环地址，不是本服务的端口）。跨站来源一律拒绝。
+ * 请求准入：缺失 Origin、null、wails 与允许的 origin（本服务精确端口），其它一律拒绝。
+ * magpie web 反代只在 Origin 缺失或 null 时转发，不会把其它本机端口的 Origin 送到这里，
+ * 因此不再对任意 localhost 端口放行。
  * @param {string} origin
  * @param {number} [port]
  */
 export function isAcceptedOrigin(origin, port) {
   if (!origin) return true; // 同源请求不带 Origin
-  if (isAllowedOrigin(origin, port)) return true;
-  return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(origin);
+  return isAllowedOrigin(origin, port);
 }
 
 function sendJson(res, status, body) {
@@ -228,7 +229,7 @@ export function createService({
         sendJson(res, 403, { error: 'missing or invalid token' });
         return;
       }
-      // 令牌正确再看来源：跨站来源（magpie web 的本机回环反代除外）一律拒绝。
+      // 令牌正确再看来源：只接受缺失/null、wails 与本服务精确 origin，其它一律拒绝。
       if (!isAcceptedOrigin(origin, port)) {
         sendJson(res, 403, { error: 'cross-origin refused' });
         return;

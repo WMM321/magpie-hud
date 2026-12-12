@@ -19,7 +19,7 @@ function fakeHud() {
     status: () => ({
       running: true,
       pid: 4242,
-      version: '0.3.0',
+      version: '0.3.1',
       heartbeatAgeMs: 1200,
       settings: { width: 340, height: 150, opacity: 0.9 },
       exe: { path: null, source: 'none' },
@@ -107,7 +107,7 @@ test('外来 origin 不下发 ACAO，跨站请求即便带令牌也被拒', asyn
   assert.equal((await res.json()).error, 'cross-origin refused');
 });
 
-test('只有服务自身精确 origin 拿到 ACAO，其它本机端口不下发', async (t) => {
+test('只有服务自身精确 origin 拿到 ACAO，其它本机端口即便带令牌也被拒', async (t) => {
   const { base, port, token } = await startService(t);
   const own = await fetch(base + '/api/status', {
     headers: { Origin: `http://127.0.0.1:${port}`, [TOKEN_HEADER]: token },
@@ -118,8 +118,13 @@ test('只有服务自身精确 origin 拿到 ACAO，其它本机端口不下发'
     headers: { Origin: `http://127.0.0.1:${port + 1}`, [TOKEN_HEADER]: token },
   });
   assert.equal(other.headers.get('access-control-allow-origin'), null);
-  // magpie web 的反代来源是本机回环：请求放行，但浏览器读不到响应。
-  assert.equal(other.status, 200);
+  assert.equal(other.status, 403);
+  assert.equal((await other.json()).error, 'cross-origin refused');
+
+  const otherHost = await fetch(base + '/api/status', {
+    headers: { Origin: `http://localhost:${port + 1}`, [TOKEN_HEADER]: token },
+  });
+  assert.equal(otherHost.status, 403);
 });
 
 test('frame-ancestors 只允许 self、wails 与 wails.localhost', async (t) => {
@@ -186,7 +191,7 @@ test('每个服务进程的令牌不同且足够长', async (t) => {
   assert.equal(a.token.length, 64);
 });
 
-test('origin 判定：白名单与回环准入', () => {
+test('origin 判定：白名单与本服务精确 origin 准入', () => {
   assert.equal(isAllowedOrigin('null', 3500), true);
   assert.equal(isAllowedOrigin('http://wails.localhost', 3500), true);
   assert.equal(isAllowedOrigin('http://127.0.0.1:3500', 3500), true);
@@ -196,8 +201,14 @@ test('origin 判定：白名单与回环准入', () => {
   assert.equal(isAllowedOrigin('https://evil.example', 3500), false);
   assert.equal(isAllowedOrigin('', 3500), false);
 
-  // magpie web 反代：浏览器 origin 是 Magpie 自己的回环地址。
-  assert.equal(isAcceptedOrigin('http://127.0.0.1:3425', 3500), true);
+  // magpie web 反代只在 Origin 缺失或 null 时转发，其它本机端口不放行。
+  assert.equal(isAcceptedOrigin('http://127.0.0.1:3425', 3500), false);
+  assert.equal(isAcceptedOrigin('http://localhost:3425', 3500), false);
+  assert.equal(isAcceptedOrigin('http://127.0.0.1:3500', 3500), true);
+  assert.equal(isAcceptedOrigin('http://localhost:3500', 3500), true);
+  assert.equal(isAcceptedOrigin('null', 3500), true);
+  assert.equal(isAcceptedOrigin('http://wails.localhost', 3500), true);
+  assert.equal(isAcceptedOrigin('https://wails.localhost', 3500), true);
   assert.equal(isAcceptedOrigin('https://evil.example', 3500), false);
   assert.equal(isAcceptedOrigin('', 3500), true);
 });

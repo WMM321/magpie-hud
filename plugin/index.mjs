@@ -38,8 +38,8 @@ export default async function magpieHud(ctx = {}) {
     const seeded = hud.ensureInitialSettings(options);
     if (seeded.created) log('已按插件 options 生成初始 settings.json');
   } else {
-    // 悬浮窗本体只支持 Windows：其它平台不写设置目录，也不启动看护，只保留页面与工具。
-    log('magpie-hud 悬浮窗仅支持 Windows：本平台只提供页面与工具，不看护也不写设置目录');
+    // 悬浮窗本体只支持 Windows：其它平台不启动看护，只保留页面与工具；保存设置时仍会写平台配置目录。
+    log('magpie-hud 悬浮窗仅支持 Windows：本平台只提供页面与工具、不启动看护；保存设置时仍会写入平台配置目录');
   }
 
   const { base, key } = resolveGateway(process.env);

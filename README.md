@@ -154,7 +154,7 @@ magpie tool magpie-hud-plugin_hud_config --width 340 --height 150 --opacity 0.8
 - 托盘「退出」写 `quitByUser:true`；本次插件加载期间不再拉起。宿主重启后会按心跳时间与本次加载时刻重新判断，所以托盘退出只在本次宿主生命周期内生效。
 - 停用插件只停止看护与页面服务，**不会结束已在运行的 HUD**；窗口仍由托盘菜单「退出」关闭。
 - HUD 可执行文件优先级：插件选项 `exePath` → `MAGPIE_HUD_EXE` → `%LOCALAPPDATA%\Programs\magpie-hud\Magpie HUD.exe`。都找不到只记一条日志，不影响 Magpie 启动。
-- 看护只在 Windows 上运行；其它平台不拉起悬浮窗，也不写设置目录，页面与工具照常可用。
+- 看护只在 Windows 上运行；其它平台不拉起悬浮窗，普通加载不写设置文件，但通过页面或 `hud_config` 保存设置时会写入该平台的配置目录（macOS `~/Library/Application Support/magpie-hud/settings.json`，Linux `$XDG_CONFIG_HOME/magpie-hud/settings.json` 或 `~/.config/magpie-hud/settings.json`，Windows `%APPDATA%\magpie-hud\settings.json`），页面与工具照常可用。
 
 ### 插件选项
 
@@ -225,7 +225,7 @@ npm run verify               # UI 自检：固定假快照渲染后断言 DOM �
 ## 已知取舍
 
 - **只有目录版产物**：`npm run build` 与 `npm run dist` 同为 `--dir` 目录版（默认在 `%TEMP%\magpie-hud-dist\win-unpacked\`），不做 NSIS 安装包。
-- **npm 插件包不含悬浮窗**：`magpie-hud-plugin` 里只有页面与工具；悬浮窗是独立的 Electron 应用，需自行 `npm run build`，且只有 Windows 能跑。非 Windows 平台插件会跳过看护与设置目录，只保留页面与工具。
+- **npm 插件包不含悬浮窗**：`magpie-hud-plugin` 里只有页面与工具；悬浮窗是独立的 Electron 应用，需自行 `npm run build`，且只有 Windows 能跑。非 Windows 平台插件会跳过看护；普通加载不写设置文件，但保存设置时仍会写入该平台的配置目录（macOS `~/Library/Application Support/magpie-hud/settings.json`，Linux `$XDG_CONFIG_HOME/magpie-hud/settings.json` 或 `~/.config/magpie-hud/settings.json`），页面与工具照常可用。
 - **7 日缓存命中率只在 tooltip**：340×150 的空间留给实时速率、今日 Token/费用与今日命中率；未定价次数以角标呈现，不占主行。
 - **插件安装在稳定副本**：`npm run install-plugin` 把 `plugin/` 复制到 `%LOCALAPPDATA%\magpie-hud\plugin` 再注册，worktree 可移动；代价是改完插件要重新执行安装脚本。
 - **托盘退出只在本次插件宿主生命周期内生效**：宿主重启后会按心跳重新判断并可能重新拉起。
