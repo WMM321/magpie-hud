@@ -3,12 +3,11 @@
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 import { DEFAULT_STALE_SECONDS, shouldLaunch } from './decide.mjs';
 import { resolveExe } from './exe.mjs';
-import { isProcessAlive, readJsonFile } from './hud.mjs';
+import { hudDir, isProcessAlive, readJsonFile } from './hud.mjs';
 
 const TAG = '[magpie-hud]';
 const DEFAULT_RESPAWN_SECONDS = 30;
@@ -18,15 +17,20 @@ const DEFAULT_RESPAWN_SECONDS = 30;
  * @param {Record<string, unknown>} input.options 插件 options
  * @param {(message: string) => void} [input.log]
  * @param {(fn: () => void) => void} [input.onDispose]
+ * @param {string} [input.platform] nodejs 的 process.platform，便于测试
  * @returns {() => void} dispose：清定时器，不杀 HUD
  */
-export function startWatchdog({ options = {}, log = defaultLog, onDispose } = {}) {
+export function startWatchdog({ options = {}, log = defaultLog, onDispose, platform = process.platform } = {}) {
+  // 悬浮窗本体是 Windows 应用：其它平台不拉起、不看护。
+  if (platform !== 'win32') {
+    log('magpie-hud 悬浮窗仅支持 Windows：本平台不启动看护');
+    return () => {};
+  }
   const enabled = options.enabled !== false;
   const respawnSeconds = positiveNumber(options.respawnSeconds, DEFAULT_RESPAWN_SECONDS);
   const staleSeconds = positiveNumber(options.staleSeconds, DEFAULT_STALE_SECONDS);
   const loadedAt = Date.now();
-  const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-  const heartbeatFile = path.join(appData, 'magpie-hud', 'alive');
+  const heartbeatFile = path.join(hudDir(process.env, platform), 'alive');
 
   /** @type {NodeJS.Timeout | null} */
   let timer = null;
@@ -65,7 +69,7 @@ export function startWatchdog({ options = {}, log = defaultLog, onDispose } = {}
     if (!exe) {
       if (!missingLogged) {
         missingLogged = true;
-        log('未找到 HUD 可执行文件（已查 MAGPIE_HUD_EXE、exePath、%LOCALAPPDATA%\\Programs\\magpie-hud），暂不拉起');
+        log('未找到 HUD 可执行文件（已查 exePath、MAGPIE_HUD_EXE、%LOCALAPPDATA%\\Programs\\magpie-hud），暂不拉起');
       }
       return;
     }

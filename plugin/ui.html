@@ -69,9 +69,17 @@
       #toast.bad { background: #7f1d1d; }
       .pill { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
         padding: 1px 8px; }
+      #fatal { display: none; background: #7f1d1d; color: #fff; border-radius: 10px;
+        padding: 10px 14px; margin-bottom: 12px; font-size: 12px; }
+      #fatal.show { display: block; }
+      #fatal button { margin-top: 8px; background: #fff; color: #7f1d1d; border-color: #fff; }
     </style>
   </head>
   <body>
+    <div id="fatal" role="alert">
+      <div id="fatal-text"></div>
+      <button id="fatal-reload">重新加载页面</button>
+    </div>
     <h1>Magpie HUD</h1>
     <div class="sub">悬浮窗状态、启停与运行时配置 · 网关只读</div>
 
@@ -135,7 +143,7 @@
         <button id="btn-save" class="primary">保存并应用</button>
         <button id="btn-reset">位置重置</button>
       </div>
-      <div class="hint">设置写入 <span class="mono">%APPDATA%\magpie-hud\settings.json</span>；正在运行的 HUD 会立即应用，重启后仍保留。</div>
+      <div class="hint">设置写入 <span class="mono">%APPDATA%\magpie-hud\settings.json</span>（非 Windows 为平台配置目录）；正在运行的 HUD 会立即应用，重启后仍保留。</div>
     </div>
 
     <div id="toast"></div>
@@ -143,6 +151,9 @@
     <script>
       (() => {
         const $ = (id) => document.getElementById(id);
+        // 令牌由页面服务在 HTML 里注入（meta），调用 API 时必须带上这个自定义头。
+        const TOKEN_HEADER = ["x-magpie-hud", "token"].join("-");
+        const TOKEN = (document.querySelector('meta[name="magpie-hud-token"]') || {}).content || "";
         let timer = null;
         let last = null;
 
@@ -172,16 +183,47 @@
           toast._t = setTimeout(() => { el.className = ""; }, 3200);
         }
 
+        function fatal(message) {
+          $("fatal-text").textContent = message;
+          $("fatal").classList.add("show");
+        }
+
         // 用相对路径：被 Magpie 反代到 _magpie/service/ 时仍然落在同一个服务上。
         async function api(path, body) {
-          const res = await fetch(path.replace(/^\//, ""), body === undefined ? {} : {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          });
+          if (!TOKEN) {
+            const error = new Error("页面缺少访问令牌，请刷新页面或重启 Magpie 插件");
+            error.fatal = true;
+            throw error;
+          }
+          const headers = { [TOKEN_HEADER]: TOKEN };
+          let res;
+          try {
+            res = await fetch(path.replace(/^\//, ""), body === undefined ? { headers } : {
+              method: "POST",
+              headers: { ...headers, "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            });
+          } catch (err) {
+            const error = new Error("无法连接本地服务：" + err.message);
+            error.fatal = true;
+            throw error;
+          }
           const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+          if (!res.ok) {
+            const error = new Error(data.error || ("HTTP " + res.status));
+            // 403 说明令牌缺失或不匹配（服务重启后令牌会变）：给出可读提示而不是静默失败。
+            error.fatal = res.status === 403;
+            throw error;
+          }
           return data;
+        }
+
+        function reportError(prefix, err) {
+          if (err && err.fatal) {
+            fatal(prefix + err.message + "（令牌或服务进程可能已变化，请刷新页面或重启插件）");
+          } else {
+            toast(prefix + err.message, true);
+          }
         }
 
         function paint(status) {
@@ -199,7 +241,7 @@
           $("ontop").textContent = s.alwaysOnTop ? "开" : "关";
           $("click").textContent = s.clickThrough ? "开" : "关";
           $("visible").textContent = s.windowHidden ? "隐藏" : "显示";
-          $("exe").textContent = status.exe?.path || "未找到";
+          $("exe").textContent = status.exe?.path || "未找到 HUD 可执行文件（悬浮窗需自行从仓库构建）";
 
           $("f-opacity").value = String(Math.round((s.opacity ?? 0.9) * 100));
           $("f-opacity-value").textContent = Math.round((s.opacity ?? 0.9) * 100) + "%";
@@ -245,7 +287,7 @@
           try {
             paint(await api("/api/status"));
           } catch (err) {
-            toast("读取状态失败：" + err.message, true);
+            reportError("读取状态失败：", err);
           }
         }
 
@@ -257,7 +299,7 @@
             else toast(labels[action] + "完成");
             await refresh();
           } catch (err) {
-            toast(labels[action] + "失败：" + err.message, true);
+            reportError(labels[action] + "失败：", err);
           }
         }
 
@@ -274,7 +316,7 @@
             toast("配置已保存" + (last?.running ? "并应用" : "，下次启动生效"));
             paint({ ...last, settings: result.settings });
           } catch (err) {
-            toast("保存失败：" + err.message, true);
+            reportError("保存失败：", err);
           }
         }
 
@@ -290,12 +332,13 @@
             toast("窗口位置已重置");
             await refresh();
           } catch (err) {
-            toast("位置重置失败：" + err.message, true);
+            reportError("位置重置失败：", err);
           }
         };
         $("f-opacity").oninput = () => {
           $("f-opacity-value").textContent = $("f-opacity").value + "%";
         };
+        $("fatal-reload").onclick = () => location.reload();
 
         refresh();
         timer = setInterval(refresh, 2000);

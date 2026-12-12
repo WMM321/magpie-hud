@@ -7,6 +7,7 @@ import test from 'node:test';
 import {
   createHud,
   heartbeatStatus,
+  hudDir,
   hudPaths,
   isProcessAlive,
   mergeHudSettings,
@@ -22,10 +23,29 @@ function tempDir(t) {
 }
 
 test('hudPaths 落在 %APPDATA%\\magpie-hud', () => {
-  const paths = hudPaths({ APPDATA: 'C:\\Users\\x\\AppData\\Roaming' });
+  const paths = hudPaths({ APPDATA: 'C:\\Users\\x\\AppData\\Roaming' }, 'win32');
   assert.equal(paths.settings, path.join('C:\\Users\\x\\AppData\\Roaming', 'magpie-hud', 'settings.json'));
   assert.equal(paths.heartbeat, path.join('C:\\Users\\x\\AppData\\Roaming', 'magpie-hud', 'alive'));
   assert.equal(paths.control, path.join('C:\\Users\\x\\AppData\\Roaming', 'magpie-hud', 'control.json'));
+});
+
+test('hudDir 按平台区分目录', () => {
+  assert.equal(
+    hudDir({ APPDATA: 'C:\\Users\\x\\AppData\\Roaming' }, 'win32'),
+    path.join('C:\\Users\\x\\AppData\\Roaming', 'magpie-hud'),
+  );
+  assert.equal(
+    hudDir({ HOME: '/Users/x' }, 'darwin'),
+    path.join('/Users/x', 'Library', 'Application Support', 'magpie-hud'),
+  );
+  assert.equal(
+    hudDir({ XDG_CONFIG_HOME: '/home/x/.config' }, 'linux'),
+    path.join('/home/x/.config', 'magpie-hud'),
+  );
+  assert.equal(
+    hudDir({ HOME: '/home/x' }, 'linux'),
+    path.join('/home/x', '.config', 'magpie-hud'),
+  );
 });
 
 test('isProcessAlive：EPERM 也算存活', () => {
@@ -97,6 +117,29 @@ test('createHud status：未运行时如实报告', (t) => {
   assert.equal(status.running, false);
   assert.equal(status.settings.width, 340);
   assert.equal(status.exe.path, null);
+});
+
+test('createHud 使用插件选项里的 exePath（优先级最高）', (t) => {
+  const dir = tempDir(t);
+  const paths = {
+    dir,
+    heartbeat: path.join(dir, 'alive'),
+    settings: path.join(dir, 'settings.json'),
+    control: path.join(dir, 'control.json'),
+  };
+  const optionExe = path.join(dir, 'custom', 'HUD.exe');
+  fs.mkdirSync(path.dirname(optionExe), { recursive: true });
+  fs.writeFileSync(optionExe, '');
+  const hud = createHud({
+    paths,
+    env: { MAGPIE_HUD_EXE: path.join(dir, 'env-missing.exe') },
+    optionExe,
+    now: () => 1,
+    isAlive: () => false,
+  });
+  const status = hud.status();
+  assert.equal(status.exe.path, optionExe);
+  assert.equal(status.exe.source, 'exePath');
 });
 
 test('createHud ensureInitialSettings：按插件 options 生成初值', (t) => {

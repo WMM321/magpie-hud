@@ -1,6 +1,6 @@
 {
   "name": "magpie-hud-plugin",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "main": "./index.mjs",
   "description": "Magpie HUD 随 Magpie 启动的看护、状态页与工具（网关只读）",
@@ -33,8 +33,8 @@
     },
     "permissions": [],
     "summary": {
-      "en": "A floating desktop dashboard for the Magpie gateway: live token rate, today's tokens and cost, cache hit rate and concurrency in a 340x150 always-on-top window, plus a plugin page and hud_status/hud_start/hud_stop/hud_restart/hud_config tools. Read-only: it never changes providers, routing groups or keys.",
-      "zh": "Magpie 网关的桌面悬浮窗仪表盘：340x150 置顶小窗显示实时速率、今日 Token 与费用、缓存命中率与并发，并带插件页面和 hud_status/hud_start/hud_stop/hud_restart/hud_config 五个工具。只读网关，不改 providers、路由组与 keys。"
+      "en": "Read-only Magpie gateway dashboard for Windows: a plugin page and the hud_status/hud_start/hud_stop/hud_restart/hud_config tools show live token rate, today's tokens and cost, cache hit rate and concurrency. The 340x150 always-on-top floating window is a separate Electron app you build yourself from the repository (no prebuilt exe ships in this package); without it the plugin still serves the page and tools, and the status reports that no HUD executable was found.",
+      "zh": "Magpie 网关的只读仪表盘（仅 Windows）：插件页面与 hud_status/hud_start/hud_stop/hud_restart/hud_config 五个工具显示实时速率、今日 Token 与费用、缓存命中率与并发。340x150 置顶悬浮窗是需自行从仓库构建的独立 Electron 应用（包内不含预编译 exe），没有窗口时插件仍提供页面与工具，状态里会提示未找到 HUD 可执行文件。"
     }
   },
   "license": "MIT",

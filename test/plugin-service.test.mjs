@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createService } from '../plugin/service.mjs';
+import { createService, TOKEN_HEADER } from '../plugin/service.mjs';
 
 function fakeHud(overrides = {}) {
   let settings = { width: 340, height: 150, opacity: 0.9, alwaysOnTop: true, clickThrough: false, windowHidden: false };
@@ -50,7 +50,7 @@ async function startService(t, options = {}) {
   });
   const { port } = await service.listen(0);
   t.after(() => service.close());
-  return { base: `http://127.0.0.1:${port}`, service };
+  return { base: `http://127.0.0.1:${port}`, service, token: service.token };
 }
 
 test('服务页给出可被 Magpie 窗口嵌套的 CSP', async (t) => {
@@ -58,15 +58,16 @@ test('服务页给出可被 Magpie 窗口嵌套的 CSP', async (t) => {
   const res = await fetch(base + '/');
   assert.equal(res.status, 200);
   const csp = res.headers.get('content-security-policy');
-  assert.match(csp, /frame-ancestors[^;]*\* wails:/);
+  assert.match(csp, /frame-ancestors[^;]*'self' wails: http:\/\/wails\.localhost/);
+  assert.doesNotMatch(csp, /frame-ancestors[^;]*\*/);
   assert.match(csp, /connect-src 'self'/);
   const html = await res.text();
   assert.match(html, /Magpie HUD/);
 });
 
 test('Magpie web 的沙盒页拿到 CORS 放行', async (t) => {
-  const { base } = await startService(t);
-  const res = await fetch(base + '/api/status', { headers: { Origin: 'null' } });
+  const { base, token } = await startService(t);
+  const res = await fetch(base + '/api/status', { headers: { Origin: 'null', [TOKEN_HEADER]: token } });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('access-control-allow-origin'), 'null');
   const preflight = await fetch(base + '/api/config', {
@@ -75,21 +76,23 @@ test('Magpie web 的沙盒页拿到 CORS 放行', async (t) => {
   });
   assert.equal(preflight.status, 204);
   assert.equal(preflight.headers.get('access-control-allow-methods'), 'GET, POST, OPTIONS');
-  const evil = await fetch(base + '/api/status', { headers: { Origin: 'https://evil.example' } });
+  const evil = await fetch(base + '/api/status', {
+    headers: { Origin: 'https://evil.example', [TOKEN_HEADER]: token },
+  });
   assert.equal(evil.headers.get('access-control-allow-origin'), null);
 });
 
 test('Wails 窗口的 origin（wails.localhost）GET 与 POST 放行并回声 ACAO', async (t) => {
-  const { base } = await startService(t);
+  const { base, token } = await startService(t);
   const origin = 'http://wails.localhost';
-  const status = await fetch(base + '/api/status', { headers: { Origin: origin } });
+  const status = await fetch(base + '/api/status', { headers: { Origin: origin, [TOKEN_HEADER]: token } });
   assert.equal(status.status, 200);
   assert.equal(status.headers.get('access-control-allow-origin'), origin);
   assert.equal(status.headers.get('vary'), 'Origin');
 
   const action = await fetch(base + '/api/action', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: origin },
+    headers: { 'Content-Type': 'application/json', Origin: origin, [TOKEN_HEADER]: token },
     body: JSON.stringify({ action: 'restart' }),
   });
   assert.equal(action.status, 200);
@@ -98,7 +101,7 @@ test('Wails 窗口的 origin（wails.localhost）GET 与 POST 放行并回声 AC
 
   const config = await fetch(base + '/api/config', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: 'https://wails.localhost' },
+    headers: { 'Content-Type': 'application/json', Origin: 'https://wails.localhost', [TOKEN_HEADER]: token },
     body: JSON.stringify({ patch: { opacity: 0.85 } }),
   });
   assert.equal(config.status, 200);
@@ -113,10 +116,10 @@ test('Wails 窗口的 origin（wails.localhost）GET 与 POST 放行并回声 AC
 });
 
 test('Origin: null 的 POST 放行并回声 ACAO', async (t) => {
-  const { base } = await startService(t);
+  const { base, token } = await startService(t);
   const res = await fetch(base + '/api/action', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: 'null' },
+    headers: { 'Content-Type': 'application/json', Origin: 'null', [TOKEN_HEADER]: token },
     body: JSON.stringify({ action: 'toggle' }),
   });
   assert.equal(res.status, 200);
@@ -125,8 +128,8 @@ test('Origin: null 的 POST 放行并回声 ACAO', async (t) => {
 });
 
 test('/api/status 返回 HUD 状态与快照', async (t) => {
-  const { base } = await startService(t);
-  const status = await (await fetch(base + '/api/status')).json();
+  const { base, token } = await startService(t);
+  const status = await (await fetch(base + '/api/status', { headers: { [TOKEN_HEADER]: token } })).json();
   assert.equal(status.running, true);
   assert.equal(status.pid, 4242);
   assert.equal(status.settings.width, 340);
@@ -146,11 +149,11 @@ test('/api/action 分发启停与窗口操作', async (t) => {
       return { ok: true, action };
     },
   });
-  const { base } = await startService(t, { hud });
+  const { base, token } = await startService(t, { hud });
   const post = (body) =>
     fetch(base + '/api/action', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', [TOKEN_HEADER]: token },
       body: JSON.stringify(body),
     });
   assert.equal((await (await post({ action: 'start' })).json()).started, true);
@@ -160,10 +163,10 @@ test('/api/action 分发启停与窗口操作', async (t) => {
 });
 
 test('/api/config 接受 {patch} 与原样字段', async (t) => {
-  const { base } = await startService(t);
+  const { base, token } = await startService(t);
   const res = await fetch(base + '/api/config', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', [TOKEN_HEADER]: token },
     body: JSON.stringify({ patch: { opacity: 0.5, width: 380 } }),
   });
   const body = await res.json();
@@ -179,20 +182,20 @@ test('未知路径返回 404 JSON', async (t) => {
 });
 
 test('拒绝非 JSON 的 POST（防跨站表单）', async (t) => {
-  const { base } = await startService(t);
+  const { base, token } = await startService(t);
   const res = await fetch(base + '/api/action', {
     method: 'POST',
-    headers: { 'Content-Type': 'text/plain' },
+    headers: { 'Content-Type': 'text/plain', [TOKEN_HEADER]: token },
     body: 'action=stop',
   });
   assert.equal(res.status, 415);
 });
 
 test('拒绝跨站 Origin 的 POST', async (t) => {
-  const { base } = await startService(t);
+  const { base, token } = await startService(t);
   const res = await fetch(base + '/api/action', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+    headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example', [TOKEN_HEADER]: token },
     body: JSON.stringify({ action: 'start' }),
   });
   assert.equal(res.status, 403);

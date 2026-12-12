@@ -27,11 +27,20 @@ export default async function magpieHud(ctx = {}) {
   if (active) return { tool: active.tools };
 
   const log = (message) => console.log(TAG, message);
-  const hud = createHud({ env: process.env });
+  const isWindows = process.platform === 'win32';
+  const hud = createHud({
+    env: process.env,
+    optionExe: typeof options.exePath === 'string' ? options.exePath : '',
+  });
 
-  // 插件 options 只作为首次生成 settings.json 的初值；之后以页面/托盘写入的设置为准。
-  const seeded = hud.ensureInitialSettings(options);
-  if (seeded.created) log('已按插件 options 生成初始 settings.json');
+  if (isWindows) {
+    // 插件 options 只作为首次生成 settings.json 的初值；之后以页面/托盘写入的设置为准。
+    const seeded = hud.ensureInitialSettings(options);
+    if (seeded.created) log('已按插件 options 生成初始 settings.json');
+  } else {
+    // 悬浮窗本体只支持 Windows：其它平台不写设置目录，也不启动看护，只保留页面与工具。
+    log('magpie-hud 悬浮窗仅支持 Windows：本平台只提供页面与工具，不看护也不写设置目录');
+  }
 
   const { base, key } = resolveGateway(process.env);
   const collector = new Collector({ base, key });
@@ -57,7 +66,9 @@ export default async function magpieHud(ctx = {}) {
     retryTimer.unref?.();
   }
 
-  const stopWatchdog = startWatchdog({ options, log, onDispose: ctx.onDispose });
+  const stopWatchdog = isWindows
+    ? startWatchdog({ options, log, onDispose: ctx.onDispose })
+    : () => {};
   const tools = createHudTools(hud);
 
   const dispose = () => {
@@ -117,14 +128,16 @@ async function tryListen(service, port, log) {
   }
 }
 
+// 首页 HTML 不需要令牌，用它确认端口上是不是本插件的服务（/api/* 现在要令牌）。
 function probeHealth(port, timeoutMs = 1000) {
   return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: '/api/health', timeout: timeoutMs }, (res) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/', timeout: timeoutMs }, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', () => {
         try {
-          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')).service === 'magpie-hud');
+          const html = Buffer.concat(chunks).toString('utf8');
+          resolve(res.statusCode === 200 && html.includes('magpie-hud-token'));
         } catch {
           resolve(false);
         }

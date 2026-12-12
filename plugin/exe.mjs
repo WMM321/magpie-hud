@@ -6,7 +6,7 @@ import path from 'node:path';
 export const FALLBACK_EXE = '';
 
 /**
- * 按 MAGPIE_HUD_EXE → exePath → %LOCALAPPDATA%\Programs\magpie-hud → fallback 的顺序取第一个存在的路径。
+ * 按 exePath → MAGPIE_HUD_EXE → %LOCALAPPDATA%\Programs\magpie-hud → fallback 的顺序取第一个存在的路径。
  * @param {{env?: Record<string, string | undefined>, optionExe?: string, localAppData?: string, fallback?: string, exists?: (file: string) => boolean}} [input]
  * @returns {{exe: string | null, source: string}}
  */
@@ -18,8 +18,8 @@ export function resolveExe({
   exists = fs.existsSync,
 } = {}) {
   const candidates = [
-    ['MAGPIE_HUD_EXE', env.MAGPIE_HUD_EXE],
     ['exePath', optionExe],
+    ['MAGPIE_HUD_EXE', env.MAGPIE_HUD_EXE],
     ['localAppData', localAppData ? path.join(localAppData, 'Programs', 'magpie-hud', 'Magpie HUD.exe') : ''],
     ['fallback', fallback],
   ];

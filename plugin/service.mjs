@@ -1,7 +1,14 @@
 // 页面服务：插件宿主在 127.0.0.1 上起的本地 HTTP 服务。
 // 插件页（sandbox、connect-src 'none'）先跳到本服务，再由本服务同源提供 UI 与 API；
 // 这也让 magpie web 下由 Magpie 反代到 _magpie/service/ 时照常工作。
+//
+// 安全模型（对应 PR #2388 的评审意见）：
+// - 每个服务进程生成一个随机令牌，页面 HTML 内联携带，/api/* 必须带 x-magpie-hud-token；
+// - HTML 响应永不带 CORS 头，跨源页面读不到令牌，也就调不动 API；
+// - CSP frame-ancestors 只允许 'self' wails: http://wails.localhost，外部网页无法嵌入本页；
+// - Origin 决定「是否下发 CORS 头」；跨站来源的请求一律 403（本机回环除外，见 isAcceptedOrigin）。
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -9,7 +16,14 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAX_BODY = 64 * 1024;
-export const PLUGIN_BUILD = '0.2.0';
+export const PLUGIN_BUILD = '0.3.0';
+
+/** 调用 API 必须带的自定义头。 */
+export const TOKEN_HEADER = ['x-magpie-hud', 'token'].join('-');
+
+/** Wails 桌面窗口页面的 origin。 */
+export const WAILS_ORIGIN = 'http://wails.localhost';
+const WAILS_ORIGINS = new Set([WAILS_ORIGIN, 'https://wails.localhost']);
 
 const CSP = [
   "default-src 'self'",
@@ -17,10 +31,54 @@ const CSP = [
   "style-src 'unsafe-inline'",
   "img-src 'self' data:",
   "connect-src 'self'",
-  "frame-ancestors 'self' * wails:",
+  "frame-ancestors 'self' wails: http://wails.localhost",
   "base-uri 'none'",
   "form-action 'none'",
 ].join('; ');
+
+/** 每个服务进程一个随机令牌（256 bit，hex）。 */
+export function generateToken() {
+  return crypto.randomBytes(32).toString('hex');
+}
+
+/**
+ * 常量时间比较：先比长度（长度不同时 timingSafeEqual 会抛），再比内容。
+ * @param {string} expected
+ * @param {unknown} provided
+ */
+export function tokenMatches(expected, provided) {
+  if (typeof expected !== 'string' || typeof provided !== 'string') return false;
+  if (expected.length === 0) return false;
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const providedBuf = Buffer.from(provided, 'utf8');
+  if (expectedBuf.length !== providedBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, providedBuf);
+}
+
+/**
+ * 允许下发 CORS 头的 origin：服务自身的精确 origin、Wails 窗口、opaque（null）。
+ * @param {string} origin
+ * @param {number} [port] 服务实际监听端口
+ */
+export function isAllowedOrigin(origin, port) {
+  if (!origin) return false;
+  if (origin === 'null') return true;
+  if (WAILS_ORIGINS.has(origin)) return true;
+  if (!Number.isInteger(port)) return false;
+  return origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}`;
+}
+
+/**
+ * 请求准入：允许的 origin，或任意本机回环 origin（magpie web 反代时浏览器 origin 是
+ * Magpie 自己的回环地址，不是本服务的端口）。跨站来源一律拒绝。
+ * @param {string} origin
+ * @param {number} [port]
+ */
+export function isAcceptedOrigin(origin, port) {
+  if (!origin) return true; // 同源请求不带 Origin
+  if (isAllowedOrigin(origin, port)) return true;
+  return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(origin);
+}
 
 function sendJson(res, status, body) {
   const data = JSON.stringify(body);
@@ -32,24 +90,17 @@ function sendJson(res, status, body) {
   res.end(data);
 }
 
-// Magpie 桌面窗口的页面 origin 是 http://wails.localhost（Wails webview）；
-// magpie web 的沙盒页是 opaque origin（Origin: null）；直接打开服务页时也可能带本机 origin。
-// 只放行这三类，且 ACAO 必须回声具体 origin，不能用 *（null origin 也不接受 *）。
-const ALLOWED_ORIGIN = /^(?:https?:\/\/(?:127\.0\.0\.1|localhost|wails\.localhost|\[::1\])(?::\d+)?|null)$/i;
-
-/** @param {string} origin */
-export function isAllowedOrigin(origin) {
-  if (!origin) return true; // 同源请求不带 Origin
-  return ALLOWED_ORIGIN.test(origin);
-}
-
-function corsHeaders(req) {
-  const origin = String(req.headers.origin ?? '');
-  if (!origin || !isAllowedOrigin(origin)) return {};
+/**
+ * 只有允许的 origin 才拿到 CORS 头；ACAO 回声具体 origin，不用 *（null origin 也不接受 *）。
+ * @param {string} origin
+ * @param {number} [port]
+ */
+export function corsHeaders(origin, port) {
+  if (!isAllowedOrigin(origin, port)) return {};
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'content-type,x-magpie-hud-token',
     'Access-Control-Max-Age': '600',
     Vary: 'Origin',
   };
@@ -89,8 +140,16 @@ function readBody(req) {
  * @param {string} [input.uiFile]
  * @param {() => number} [input.now]
  * @param {(message:string) => void} [input.log]
+ * @param {string} [input.token] 每进程令牌（测试可注入）
  */
-export function createService({ hud, collector, uiFile = path.join(HERE, 'ui.html'), now = Date.now, log = () => {} }) {
+export function createService({
+  hud,
+  collector,
+  uiFile = path.join(HERE, 'ui.html'),
+  now = Date.now,
+  log = () => {},
+  token = generateToken(),
+}) {
   const server = http.createServer(async (req, res) => {
     try {
       await route(req, res);
@@ -107,9 +166,26 @@ export function createService({ hud, collector, uiFile = path.join(HERE, 'ui.htm
     snapshot: collector?.snapshot ?? null,
   });
 
+  /** 服务实际监听端口（CORS 的「自身精确 origin」要用它）。 */
+  const boundPort = () => {
+    const address = server.address();
+    return address && typeof address === 'object' ? address.port : undefined;
+  };
+
+  /** 把令牌写进页面 HTML：<meta name="magpie-hud-token" content="...">。 */
+  const renderUi = () => {
+    const source = fs.readFileSync(uiFile, 'utf8');
+    const meta = `<meta name="magpie-hud-token" content="${token}" />`;
+    if (/<head[^>]*>/i.test(source)) {
+      return source.replace(/<head[^>]*>/i, (tag) => `${tag}\n    ${meta}`);
+    }
+    return `${meta}\n${source}`;
+  };
+
   async function route(req, res) {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const routePath = url.pathname;
+    const port = boundPort();
 
     // 防 DNS rebinding：Host 必须是本机回环名。
     const host = String(req.headers.host ?? '').toLowerCase();
@@ -118,13 +194,49 @@ export function createService({ hud, collector, uiFile = path.join(HERE, 'ui.htm
       return;
     }
 
-    const cors = corsHeaders(req);
-    for (const [key, value] of Object.entries(cors)) res.setHeader(key, value);
+    const origin = String(req.headers.origin ?? '');
+
+    // 预检：只对允许的 origin 回应，且必须放行自定义令牌头。
     if (req.method === 'OPTIONS') {
+      const cors = corsHeaders(origin, port);
+      if (!cors['Access-Control-Allow-Origin']) {
+        sendJson(res, 403, { error: 'cross-origin refused' });
+        return;
+      }
       res.writeHead(204, { ...cors, 'Cache-Control': 'no-store' });
       res.end();
       return;
     }
+
+    // 页面 HTML：永不带 CORS 头，跨源页面读不到令牌。
+    if (req.method === 'GET' && (routePath === '/' || routePath === '/ui.html')) {
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy': CSP,
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(renderUi());
+      return;
+    }
+
+    // /api/* 一律要带本进程令牌；缺失或不匹配直接 403，且不回声任何 CORS 头。
+    if (routePath.startsWith('/api/')) {
+      const provided = req.headers[TOKEN_HEADER];
+      if (!tokenMatches(token, provided)) {
+        sendJson(res, 403, { error: 'missing or invalid token' });
+        return;
+      }
+      // 令牌正确再看来源：跨站来源（magpie web 的本机回环反代除外）一律拒绝。
+      if (!isAcceptedOrigin(origin, port)) {
+        sendJson(res, 403, { error: 'cross-origin refused' });
+        return;
+      }
+    }
+
+    const cors = corsHeaders(origin, port);
+    for (const [key, value] of Object.entries(cors)) res.setHeader(key, value);
 
     // 所有 POST 必须是 application/json：跨站表单无法伪造，跨站 fetch 会先触发 CORS 预检。
     if (req.method === 'POST') {
@@ -133,26 +245,6 @@ export function createService({ hud, collector, uiFile = path.join(HERE, 'ui.htm
         sendJson(res, 415, { error: 'content-type must be application/json' });
         return;
       }
-      // 本地服务不开放跨域：只接受 Magpie 窗口、magpie web 沙盒页与本机来源。
-      const origin = String(req.headers.origin ?? '');
-      if (!isAllowedOrigin(origin)) {
-        sendJson(res, 403, { error: 'cross-origin refused' });
-        return;
-      }
-    }
-
-    if (req.method === 'GET' && (routePath === '/' || routePath === '/ui.html')) {
-      const html = fs.readFileSync(uiFile);
-      res.writeHead(200, {
-        ...cors,
-        'Content-Type': 'text/html; charset=utf-8',
-        'Content-Security-Policy': CSP,
-        'Cache-Control': 'no-store',
-        'Referrer-Policy': 'no-referrer',
-        'X-Content-Type-Options': 'nosniff',
-      });
-      res.end(html);
-      return;
     }
 
     if (req.method === 'GET' && routePath === '/api/status') {
@@ -203,6 +295,7 @@ export function createService({ hud, collector, uiFile = path.join(HERE, 'ui.htm
 
   return {
     server,
+    token,
     /** @param {number} port */
     listen(port, host = '127.0.0.1') {
       return new Promise((resolve, reject) => {

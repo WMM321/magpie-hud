@@ -12,7 +12,7 @@ function existsOnly(...files) {
   return (file) => set.has(file);
 }
 
-test('MAGPIE_HUD_EXE 优先级最高', () => {
+test('插件选项 exePath 优先级最高', () => {
   const envExe = 'D:\\custom\\HUD.exe';
   const result = resolveExe({
     env: { MAGPIE_HUD_EXE: envExe },
@@ -21,17 +21,27 @@ test('MAGPIE_HUD_EXE 优先级最高', () => {
     fallback: FALLBACK_EXE,
     exists: existsOnly(envExe, 'E:\\option\\HUD.exe', LOCAL_EXE, FALLBACK_EXE),
   });
-  assert.deepEqual(result, { exe: envExe, source: 'MAGPIE_HUD_EXE' });
+  assert.deepEqual(result, { exe: 'E:\\option\\HUD.exe', source: 'exePath' });
 });
 
-test('环境变量指向不存在的路径时回落到 exePath', () => {
+test('exePath 不存在时回落到 MAGPIE_HUD_EXE', () => {
   const result = resolveExe({
-    env: { MAGPIE_HUD_EXE: 'D:\\missing\\HUD.exe' },
+    env: { MAGPIE_HUD_EXE: 'D:\\custom\\HUD.exe' },
     optionExe: 'E:\\option\\HUD.exe',
     localAppData: LOCAL_APP_DATA,
-    exists: existsOnly('E:\\option\\HUD.exe'),
+    exists: existsOnly('D:\\custom\\HUD.exe'),
   });
-  assert.deepEqual(result, { exe: 'E:\\option\\HUD.exe', source: 'exePath' });
+  assert.deepEqual(result, { exe: 'D:\\custom\\HUD.exe', source: 'MAGPIE_HUD_EXE' });
+});
+
+test('环境变量优先于 %LOCALAPPDATA% 安装路径', () => {
+  const envExe = 'D:\\custom\\HUD.exe';
+  const result = resolveExe({
+    env: { MAGPIE_HUD_EXE: envExe },
+    localAppData: LOCAL_APP_DATA,
+    exists: existsOnly(envExe, LOCAL_EXE),
+  });
+  assert.deepEqual(result, { exe: envExe, source: 'MAGPIE_HUD_EXE' });
 });
 
 test('没有环境变量与选项时用 %LOCALAPPDATA% 安装路径', () => {

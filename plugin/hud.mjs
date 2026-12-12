@@ -13,15 +13,34 @@ export const CONTROL_FILE = 'control.json';
 export const START_TIMEOUT_MS = 12_000;
 export const STOP_TIMEOUT_MS = 8_000;
 
-/** HUD 的 userData 目录：%APPDATA%\magpie-hud。 */
-export function hudDir(env = process.env) {
-  const appData = env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-  return path.join(appData, 'magpie-hud');
+/**
+ * HUD 的 userData 目录，按平台区分：
+ * - Windows：%APPDATA%\magpie-hud
+ * - macOS：~/Library/Application Support/magpie-hud
+ * - Linux：$XDG_CONFIG_HOME/magpie-hud 或 ~/.config/magpie-hud
+ * @param {Record<string, string | undefined>} [env]
+ * @param {string} [platform] nodejs 的 process.platform，便于测试
+ */
+export function hudDir(env = process.env, platform = process.platform) {
+  if (platform === 'win32') {
+    const appData = env.APPDATA || path.join(homeDir(env, platform), 'AppData', 'Roaming');
+    return path.join(appData, 'magpie-hud');
+  }
+  if (platform === 'darwin') {
+    return path.join(homeDir(env, platform), 'Library', 'Application Support', 'magpie-hud');
+  }
+  const configHome = env.XDG_CONFIG_HOME || path.join(homeDir(env, platform), '.config');
+  return path.join(configHome, 'magpie-hud');
+}
+
+/** 用户主目录：优先取环境变量，便于测试。 */
+function homeDir(env, platform) {
+  return (platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir();
 }
 
 /** 默认运行时路径。 */
-export function hudPaths(env = process.env) {
-  const dir = hudDir(env);
+export function hudPaths(env = process.env, platform = process.platform) {
+  const dir = hudDir(env, platform);
   return {
     dir,
     heartbeat: path.join(dir, 'alive'),
@@ -114,6 +133,7 @@ const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * @param {(exe:string) => void} [input.launch] 默认 explorer.exe 拉起（绕开宿主 Job Object）
  * @param {(ms:number) => Promise<void>} [input.sleep]
  * @param {string} [input.fallbackExe] 构建产物兜底路径（测试注入不存在的路径）
+ * @param {string} [input.optionExe] 插件选项里的 exePath（显式配置，优先级最高）
  */
 export function createHud({
   env = process.env,
@@ -124,6 +144,7 @@ export function createHud({
   launch,
   sleep = defaultSleep,
   fallbackExe = FALLBACK_EXE,
+  optionExe = '',
 } = {}) {
   const fire = launch ?? ((exe) => {
     const child = spawn('explorer.exe', [exe], { detached: true, stdio: 'ignore' });
@@ -138,7 +159,7 @@ export function createHud({
   const exeInfo = () =>
     resolveExe({
       env,
-      optionExe: '',
+      optionExe,
       localAppData: env.LOCALAPPDATA || '',
       exists,
       fallback: fallbackExe,
@@ -189,7 +210,7 @@ export function createHud({
     if (!exe) {
       return {
         started: false,
-        error: '未找到 HUD 可执行文件（已查 MAGPIE_HUD_EXE、exePath、%LOCALAPPDATA%\\Programs\\magpie-hud）',
+        error: '未找到 HUD 可执行文件（已查 exePath、MAGPIE_HUD_EXE、%LOCALAPPDATA%\\Programs\\magpie-hud；悬浮窗需从仓库自行构建）',
         status: current,
       };
     }
