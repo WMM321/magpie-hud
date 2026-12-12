@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAX_BODY = 64 * 1024;
-export const PLUGIN_BUILD = '0.4.0';
+export const PLUGIN_BUILD = '0.4.1';
 
 /** 调用 API 必须带的自定义头。 */
 export const TOKEN_HEADER = ['x-magpie-hud', 'token'].join('-');

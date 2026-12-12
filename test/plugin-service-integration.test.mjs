@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 
-import { createService, TOKEN_HEADER } from '../plugin/service.mjs';
+import { createService, PLUGIN_BUILD, TOKEN_HEADER } from '../plugin/service.mjs';
 
 function fakeHud() {
   let settings = { width: 340, height: 150, opacity: 0.9, alwaysOnTop: true, clickThrough: false };
@@ -147,7 +147,7 @@ test('打包内容自检：ui.html 与令牌逻辑随包发布', () => {
   assert.equal((html.match(/data-view="/g) ?? []).length, 5);
   assert.ok(html.includes('id="avg-label"'));
   const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.4.0');
+  assert.equal(pkg.version, PLUGIN_BUILD);
   assert.ok(pkg.files.includes('ui.html'));
   assert.ok(pkg.files.includes('service.mjs'));
   assert.ok(fs.existsSync(path.join(pluginDir, 'service.mjs')));

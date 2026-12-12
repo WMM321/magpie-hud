@@ -14,7 +14,7 @@ import { readControl, shouldApply } from './control.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 const SELFTEST = process.env.MAGPIE_HUD_SELFTEST === '1';
 const START_CHECK = process.env.MAGPIE_HUD_START_CHECK === '1';
 const START_CHECK_MS = Number(process.env.MAGPIE_HUD_START_CHECK_MS) || 2000;
